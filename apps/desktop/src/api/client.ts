@@ -113,7 +113,12 @@ export interface BootstrapPayload {
 }
 
 export async function bootstrapSqrn(): Promise<BootstrapPayload> {
-  const status = await apiJson<DaemonStatus>("/api/v1/status");
+  let status: DaemonStatus | null = null;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    status = await apiJson<DaemonStatus>("/api/v1/status");
+    if (status) break;
+    await new Promise((r) => setTimeout(r, 250));
+  }
   if (status) {
     const [devices, categories, overrides, prefsMap, focusRules, privacyRules] = await Promise.all([
       apiJson<Device[]>("/api/v1/devices"),
