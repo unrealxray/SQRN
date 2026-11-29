@@ -1,0 +1,20 @@
+[package]
+name = "sqrn-sync-client"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+sqrn-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+chrono.workspace = true
+tokio.workspace = true
+reqwest.workspace = true
+
+[dev-dependencies]
+sqrn-sync-server.workspace = true
+axum.workspace = true
+tempfile.workspace = true

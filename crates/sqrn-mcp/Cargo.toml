@@ -1,0 +1,11 @@
+[package]
+name = "sqrn-mcp"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+sqrn-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+chrono.workspace = true
