@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SQRN — Activity · Year</title>
+<link rel="stylesheet" href="sqrn.css">
+<style>
+  .yr { display: grid; grid-template-rows: auto 1fr; gap: 18px; min-height: 0; }
+  .gridp { padding: 0 22px 18px; position: relative; }
+  .gridp svg { display: block; margin-top: 14px; }
+  .heatkey { display: flex; align-items: center; gap: 5px; color: var(--ink-3); font-size: 12px; }
+  .heatkey i { width: 13px; height: 13px; border-radius: 3px; display: inline-block; }
+  .low { display: grid; grid-template-columns: 1fr 380px; gap: 18px; min-height: 0; }
+  .months svg { display: block; margin: 6px 0 0 6px; }
+  .nums { padding: 6px 22px 18px; display: grid; align-content: start; }
+  .nums div { display: flex; justify-content: space-between; align-items: baseline; padding: 13px 0; border-bottom: 1px solid var(--line); }
+  .nums div:last-child { border-bottom: 0; }
+  .nums span { color: var(--ink-2); }
+  .nums b { font-weight: 600; font-variant-numeric: tabular-nums; font-size: 15px; }
+  .nums .lead b { font-family: var(--font-display); font-size: 28px; font-weight: 650; letter-spacing: -0.02em; }
+  .tip { position: absolute; padding: 7px 10px; border-radius: 8px; background: var(--surface-3); border: 1px solid var(--line-strong); box-shadow: var(--shadow-pop); font-size: 12.5px; white-space: nowrap; }
+  .tip b { font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<div class="window">
+  <header class="appbar"></header>
+  <main class="page">
+    <div id="tb"></div>
+    <section class="yr">
+      <div class="panel gridp">
+        <div class="panel-h" style="padding:18px 0 0">
+          <h2>Every day of 2026</h2>
+          <div class="heatkey">less <i class="l0"></i><i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l4"></i> more</div>
+        </div>
+        <div id="grid"></div>
+        <div class="tip" id="tip"><b>8h 20m</b> <span class="muted">· Tue 14 Oct</span></div>
+      </div>
+      <div class="low">
+        <div class="panel months">
+          <div class="panel-h"><h2>By month</h2><span class="aside">stacked by category</span></div>
+          <div id="months"></div>
+        </div>
+        <div class="panel nums" id="nums"></div>
+      </div>
+    </section>
+  </main>
+</div>
+<script src="sqrn.js"></script>
+<script>
+  shell("activity");
+  document.getElementById("tb").innerHTML = toolbar("year", "2026");
+  const st = document.createElement("style");
+  st.textContent = `.l0{fill:var(--surface-2);background:var(--surface-2)}
+  .l1{fill:color-mix(in srgb,var(--brand) 20%,var(--surface-2));background:color-mix(in srgb,var(--brand) 20%,var(--surface-2))}
+  .l2{fill:color-mix(in srgb,var(--brand) 42%,var(--surface-2));background:color-mix(in srgb,var(--brand) 42%,var(--surface-2))}
+  .l3{fill:color-mix(in srgb,var(--brand) 68%,var(--surface-2));background:color-mix(in srgb,var(--brand) 68%,var(--surface-2))}
+  .l4{fill:var(--brand);background:var(--brand)}
+  .fut{fill:none;stroke:var(--line);stroke-width:1}`;
+  document.head.appendChild(st);
+
+  const r = rng(2026);
+  const start = new Date(2026, 0, 1); // Thursday
+  const today = new Date(2026, 10, 29);
+  const offset = (start.getDay() + 6) % 7; // Mon-first row index
+  const cell = 17, g = 4, L = 34, T = 22;
+  let s = "", monthTotals = Array(12).fill(0), yearTotal = 0, days = 0, light = 0, oct14m = 500;
+  const mlabels = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  for (let i = 0; i < 365; i++) {
+    const d = new Date(2026, 0, 1 + i);
+    const idx = i + offset, col = Math.floor(idx / 7), row = idx % 7;
+    const x = L + col * (cell + g), y = T + row * (cell + g);
+    if (d.getDate() === 1) s += `<text class="axis" x="${x}" y="${T - 8}">${mlabels[d.getMonth()]}</text>`;
+    if (d > today) { s += `<rect class="fut" x="${x + .5}" y="${y + .5}" width="${cell - 1}" height="${cell - 1}" rx="4"/>`; continue; }
+    const wk = row >= 5;
+    let m = 150 + r() * 330 + (wk ? 70 : 0) + (d.getMonth() >= 8 ? 40 : 0);
+    if (r() < 0.04) m = 40 + r() * 60;
+    if (d.getMonth() === 9 && d.getDate() === 14) m = 500; // 8h 20m peak highlight
+    m = Math.round(m);
+    if (d.getMonth() === 9 && d.getDate() === 14) oct14m = m;
+    monthTotals[d.getMonth()] += m; yearTotal += m; days++; if (m < 240) light++;
+    const lv = m < 200 ? 1 : m < 320 ? 2 : m < 440 ? 3 : 4;
+    s += `<rect class="l${lv}" x="${x}" y="${y}" width="${cell}" height="${cell}" rx="4"${d.getMonth() === 9 && d.getDate() === 14 ? ' stroke="var(--ink)" stroke-width="1.8"' : ""}/>`;
+  }
+  ["Mon", "", "Wed", "", "Fri", "", "Sun"].forEach((n, i) => n && (s += `<text class="axis" x="0" y="${T + i * (cell + g) + 13}">${n}</text>`));
+  const gw = L + 53 * (cell + g), gh = T + 7 * (cell + g);
+  document.getElementById("grid").innerHTML = `<svg width="${gw}" height="${gh}" viewBox="0 0 ${gw} ${gh}" role="img" aria-label="Screen time per day in 2026">${s}</svg>`;
+  // Tooltip accurately reflecting Wed 14 Oct (2026-10-14 is Wednesday!)
+  const oct14 = Math.round((new Date(2026, 9, 14) - start) / 864e5) + offset;
+  const tip = document.getElementById("tip");
+  tip.innerHTML = `<b>${fmt(oct14m)}</b> <span class="muted">· Wed 14 Oct</span>`;
+  tip.style.left = 22 + L + Math.floor(oct14 / 7) * (cell + g) - 62 + "px";
+  tip.style.top = 52 + 14 + T + (oct14 % 7) * (cell + g) - 42 + "px";
+
+  // monthly stacked capsule bars (obsidian-integrated translucent segments with breathing gaps)
+  const W = 800, H = 300, ML = 44, MB = 30, MT = 26, ph = H - MT - MB;
+  const order = ["dev", "study", "ent", "comm", "games", "browse", "faith"];
+  const share = { dev: .33, study: .2, ent: .16, comm: .13, games: .08, browse: .06, faith: .04 };
+  const maxH = 260 * 60;
+  const yy = (m) => MT + ph - (m / maxH) * ph;
+  let b = chartGradDefs("yr");
+  for (let h = 0; h <= 250; h += 50) {
+    b += `<line class="grid-line" x1="${ML}" x2="${W - 10}" y1="${yy(h * 60)}" y2="${yy(h * 60)}" ${h ? 'stroke-dasharray="2 4"' : ""}/><text class="axis" x="${ML - 10}" y="${yy(h * 60) + 4}" text-anchor="end">${h}h</text>`;
+  }
+  const slot = (W - ML - 10) / 12, bw = 32;
+  monthTotals.forEach((m, i) => {
+    const x = ML + slot * i + (slot - bw) / 2;
+    if (m) {
+      const mParts = order.map((k) => ({ k, m: m * share[k] }));
+      b += drawStackedCapsules(x, bw, mParts, yy, order, { gap: 2.5, rx: 4.5, prefix: "yr", opacity: 0.96, active: i === 10 });
+    } else {
+      b += `<rect x="${x + .5}" y="${yy(0) - 6}" width="${bw - 1}" height="6" rx="3" fill="none" stroke="var(--line-strong)" stroke-dasharray="2 2"/>`;
+    }
+    b += `<text class="axis" x="${x + bw / 2}" y="${H - 8}" text-anchor="middle" ${i === 10 ? 'style="fill:var(--ink);font-weight:650"' : ""}>${mlabels[i]}</text>`;
+  });
+  document.getElementById("months").innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Screen time per month">${b}</svg>`;
+
+  const heavy = monthTotals.indexOf(Math.max(...monthTotals));
+  document.getElementById("nums").innerHTML = `
+    <div class="lead"><span>Total in 2026</span><b>${Math.round(yearTotal / 60).toLocaleString("en-US")}h</b></div>
+    <div><span>Daily average</span><b>${fmt(yearTotal / days)}</b></div>
+    <div><span>Heaviest month</span><b>${mlabels[heavy]} · ${Math.round(monthTotals[heavy] / 60)}h</b></div>
+    <div><span>Most used app</span><b>IntelliJ IDEA · 486h</b></div>
+    <div><span>Days under 4 hours</span><b>${light}</b></div>`;
+</script>
+</body>
+</html>

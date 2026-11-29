@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SQRN — Settings · Sync & Local API</title>
+<link rel="stylesheet" href="sqrn.css">
+<style>
+  .sgrid { display: grid; grid-template-columns: 224px 1fr; gap: 22px; min-height: 0; }
+  .snav { padding: 12px; display: grid; align-content: start; gap: 3px; }
+  .snav a {
+    display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 9px;
+    color: var(--ink-2); text-decoration: none; font-weight: 500; font-size: 13.5px;
+  }
+  .snav a svg { width: 16px; height: 16px; color: var(--ink-3); }
+  .snav a[aria-current="page"] { background: var(--surface-3); color: var(--ink); }
+  .snav a[aria-current="page"] svg { color: var(--ink); }
+
+  .scontent { padding: 18px 26px 20px; display: grid; align-content: start; gap: 18px; overflow: hidden; }
+  .ssec { display: grid; gap: 12px; padding-bottom: 18px; border-bottom: 1px solid var(--line); }
+  .ssec:last-child { border-bottom: 0; padding-bottom: 0; }
+  .ssec-h { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .ssec-h h2 { margin: 0; font-size: 15px; font-weight: 600; display: flex; align-items: center; gap: 10px; }
+
+  .pill-ok {
+    display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 600;
+    padding: 3px 10px; border-radius: 999px;
+    background: color-mix(in srgb, var(--ok) 14%, transparent); color: var(--ok);
+  }
+  .pill-ok i { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); display: inline-block; }
+
+  .kvgrid { display: grid; grid-template-columns: 1.5fr 1fr 1fr; gap: 10px; }
+  .kv {
+    padding: 11px 14px; border-radius: 11px; background: var(--surface-2); border: 1px solid var(--line);
+    display: grid; gap: 3px;
+  }
+  .kv span { font-size: 11.5px; color: var(--ink-3); }
+  .kv b { font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .kv b.mono { font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; font-weight: 500; }
+
+  .api-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    padding: 12px 15px; border-radius: 11px; background: var(--surface-2); border: 1px solid var(--line);
+  }
+  .api-row b { font-size: 13.5px; font-weight: 600; display: block; }
+  .api-row span { font-size: 12px; color: var(--ink-3); }
+  .mono-badge {
+    font-family: ui-monospace, Consolas, monospace; font-size: 12px;
+    padding: 4px 10px; border-radius: 8px; background: var(--surface); border: 1px solid var(--line-strong);
+    color: var(--ink);
+  }
+  .ep-list { display: flex; flex-wrap: wrap; gap: 7px; }
+  .ep-list code {
+    font-family: ui-monospace, Consolas, monospace; font-size: 11.5px;
+    padding: 4px 9px; border-radius: 7px; background: var(--surface-2); color: var(--ink-2);
+    border: 1px solid var(--line);
+  }
+
+  .mcp-box {
+    display: grid; grid-template-columns: 1.25fr 1fr; gap: 14px; align-items: stretch;
+  }
+  .code-card {
+    padding: 13px 16px; border-radius: 12px; background: #0b0c10; border: 1px solid var(--line-strong);
+    font-family: ui-monospace, Consolas, monospace; font-size: 12px; line-height: 1.55; color: var(--ink-2);
+    white-space: pre;
+  }
+  .code-card .k { color: var(--c-dev); }
+  .code-card .s { color: var(--c-study); }
+  .tools-card {
+    padding: 12px 15px; border-radius: 12px; background: var(--surface-2); border: 1px solid var(--line);
+    display: grid; align-content: start; gap: 8px;
+  }
+  .tools-card b { font-size: 12.5px; color: var(--ink-2); font-weight: 600; }
+  .tgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .tgrid span {
+    font-family: ui-monospace, Consolas, monospace; font-size: 11px; color: var(--ink);
+    padding: 4px 8px; border-radius: 6px; background: var(--surface); border: 1px solid var(--line);
+  }
+</style>
+</head>
+<body>
+<div class="window">
+  <header class="appbar"></header>
+  <main class="page">
+    <div style="display:flex;align-items:baseline;gap:14px">
+      <h1>Sync &amp; Local API</h1>
+      <span class="faint" style="font-size:13px">Local-first delta sync, loopback Personal REST API and offline MCP server</span>
+    </div>
+
+    <section class="sgrid">
+      <nav class="panel snav" id="snav" aria-label="Settings sections"></nav>
+
+      <div class="panel scontent">
+        <!-- 1. Sync -->
+        <div class="ssec">
+          <div class="ssec-h">
+            <h2>Cross-Device Delta Sync <span class="pill-ok"><i></i>Connected · 14 ms</span></h2>
+            <button class="btn" id="sync-btn" style="height:32px;font-size:12.5px"></button>
+          </div>
+          <div class="kvgrid">
+            <div class="kv"><span>Sync server (self-hosted / Tailscale)</span><b class="mono">https://sync.sqrn.local</b></div>
+            <div class="kv"><span>Clock skew (SNTP)</span><b>−12 ms · Verified</b></div>
+            <div class="kv"><span>Outbox queue</span><b>0 pending · Up to date</b></div>
+          </div>
+        </div>
+
+        <!-- 2. Local Personal API -->
+        <div class="ssec">
+          <div class="ssec-h">
+            <h2>Personal REST API <span class="pill-ok"><i></i>100% Offline-ready</span></h2>
+            <div class="switch on" role="switch" aria-checked="true"></div>
+          </div>
+          <div class="api-row">
+            <div>
+              <b>Loopback endpoint</b>
+              <span>Bound strictly to localhost — never exposed to LAN or internet</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px">
+              <span class="mono-badge">http://127.0.0.1:47820</span>
+              <button class="btn" style="height:30px;font-size:12px;padding:0 12px">Copy token</button>
+            </div>
+          </div>
+          <div class="ep-list">
+            <code>GET /api/v1/stats/day</code>
+            <code>GET /api/v1/stats/week</code>
+            <code>GET /api/v1/stats/month</code>
+            <code>GET /api/v1/stats/year</code>
+            <code>GET /api/v1/confidence</code>
+            <code>POST /api/v1/focus/start</code>
+          </div>
+        </div>
+
+        <!-- 3. Offline MCP Server -->
+        <div class="ssec">
+          <div class="ssec-h">
+            <h2>Offline MCP Server (stdio) <span class="pill-ok"><i></i>Ready for AI agents</span></h2>
+            <button class="btn primary" style="height:32px;font-size:12.5px">Copy MCP JSON config</button>
+          </div>
+          <div class="mcp-box">
+            <div class="code-card">{
+  <span class="k">"mcpServers"</span>: {
+    <span class="k">"sqrn"</span>: {
+      <span class="k">"command"</span>: <span class="s">"sqrn-mcp.exe"</span>,
+      <span class="k">"args"</span>: [<span class="s">"--db"</span>, <span class="s">"auto"</span>]
+    }
+  }
+}</div>
+            <div class="tools-card">
+              <b>Exposed tools (respects Privacy Zones)</b>
+              <div class="tgrid">
+                <span>sqrn_get_stats</span>
+                <span>sqrn_get_summary</span>
+                <span>sqrn_get_patterns</span>
+                <span>sqrn_confidence</span>
+                <span>sqrn_list_devices</span>
+                <span>sqrn_manage_focus</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+<script src="sqrn.js"></script>
+<script>
+  shell("settings");
+  const snav = [
+    ["appearance", "Appearance & Devices", "sun"],
+    ["categories", "Categories & Colors", "palette"],
+    ["privacy", "Privacy Zones", "shield"],
+    ["sync", "Sync & Local API", "sync"],
+  ];
+  document.getElementById("snav").innerHTML = snav.map(([id, l, ic]) =>
+    `<a href="#" ${id === "sync" ? 'aria-current="page"' : ""}>${icon(ic)}<span>${l}</span></a>`
+  ).join("");
+  document.getElementById("sync-btn").innerHTML = icon("sync") + " Sync now";
+</script>
+</body>
+</html>

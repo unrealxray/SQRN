@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SQRN — Activity · Day</title>
+<link rel="stylesheet" href="sqrn.css">
+<style>
+  .day { display: grid; grid-template-columns: 616px 1fr; gap: 18px; min-height: 0; }
+  .donut-wrap { display: grid; place-items: center; padding: 4px 0 0; }
+  .facts { display: flex; gap: 28px; padding: 0 28px 22px; border-top: 1px solid var(--line); margin: 0 22px; padding: 16px 0 20px; }
+  .fact { display: grid; gap: 2px; }
+  .fact b { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .fact span { color: var(--ink-3); font-size: 12.5px; }
+  .fact .up { color: var(--warn); display: inline-flex; align-items: center; gap: 4px; }
+  .fact .up svg { width: 13px; height: 13px; }
+  .left { display: grid; grid-template-rows: auto 1fr auto; }
+  .right { display: grid; grid-template-rows: auto 1fr; min-height: 0; }
+</style>
+</head>
+<body>
+<div class="window">
+  <header class="appbar"></header>
+  <main class="page">
+    <div id="tb"></div>
+    <section class="day">
+      <div class="panel left">
+        <div class="panel-h">
+          <h2>Screen time</h2>
+          <div class="mini-seg" role="group" aria-label="Group chart by">
+            <button aria-pressed="true">Categories</button>
+            <button aria-pressed="false">Apps</button>
+          </div>
+        </div>
+        <div class="donut-wrap" id="donut"></div>
+        <div class="facts">
+          <div class="fact"><b>7h 28m</b><span>device time, all screens</span></div>
+          <div class="fact"><b>46m</b><span>on two devices at once</span></div>
+          <div class="fact"><b class="up">${up} 38m</b><span>above your daily average</span></div>
+        </div>
+      </div>
+      <div class="panel right">
+        <div class="panel-h"><h2>Apps</h2><span class="aside">10 apps · ROG Strix + Galaxy S25</span></div>
+        <ul class="apps" id="apps"></ul>
+      </div>
+    </section>
+  </main>
+</div>
+<script src="sqrn.js"></script>
+<script>
+  shell("activity");
+  document.getElementById("tb").innerHTML = toolbar("day", "Today, Sun 29 Nov");
+  const cats = catTotals(APPS_TODAY).map((c) => ({ ...c, color: cvar(c.k), hex: chex(c.k), label: CATS[c.k].name }));
+  document.getElementById("donut").innerHTML = donut(cats, { w: 600, h: 470, r: 152, inner: 98, center: fmt(UNIQUE_TODAY), sub: "screen time today", centerSize: 34, gap: 3.5 });
+  const max = APPS_TODAY[0].m;
+  document.getElementById("apps").innerHTML = APPS_TODAY.map((a) => appRow(a, max)).join("");
+  const up = document.querySelector(".fact .up");
+  up.innerHTML = icon("arrowUp") + " 38m";
+</script>
+</body>
+</html>

@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SQRN — System Tray & Add Rule Dialog</title>
+<link rel="stylesheet" href="sqrn.css">
+<style>
+  body { background: #0a0b0f; width: 1280px; height: 800px; overflow: hidden; display: grid; grid-template-rows: auto 1fr; padding: 28px 36px 32px; gap: 22px; }
+  .head { display: flex; align-items: baseline; justify-content: space-between; }
+  .head h1 { font-size: 22px; }
+  .head span { color: var(--ink-3); font-size: 13px; }
+
+  .stage { display: grid; grid-template-columns: 1.05fr 0.95fr; gap: 24px; min-height: 0; }
+  .panel-box {
+    border-radius: 18px; border: 1px solid var(--line); overflow: hidden;
+    display: grid; grid-template-rows: auto 1fr; position: relative;
+  }
+  .box-cap {
+    padding: 14px 20px; background: var(--surface); border-bottom: 1px solid var(--line);
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .box-cap b { font-size: 14px; font-weight: 600; }
+  .box-cap span { font-size: 12px; color: var(--ink-3); }
+
+  /* ---------- LEFT: WINDOWS 11 DESKTOP + SYSTEM TRAY POPUP ---------- */
+  .win-bg {
+    background:
+      radial-gradient(95% 75% at 75% 22%, rgba(94, 139, 255, 0.24) 0%, transparent 60%),
+      radial-gradient(80% 65% at 25% 75%, rgba(167, 139, 250, 0.20) 0%, transparent 60%),
+      linear-gradient(160deg, #101422 0%, #0b0d14 60%, #11131e 100%);
+    position: relative; display: flex; flex-direction: column; justify-content: flex-end; align-items: flex-end;
+    padding: 0;
+  }
+  /* Floating System Tray Popover */
+  .tray-pop {
+    width: 348px; margin: 0 24px 16px 0;
+    background: rgba(19, 21, 27, 0.94); backdrop-filter: blur(22px);
+    border: 1px solid var(--line-strong); border-radius: 16px;
+    box-shadow: 0 24px 54px -10px rgba(0, 0, 0, 0.78);
+    overflow: hidden;
+  }
+  .tp-head {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 14px 16px 12px; border-bottom: 1px solid var(--line);
+  }
+  .tp-brand { display: flex; align-items: center; gap: 10px; }
+  .tp-ic { width: 26px; height: 26px; border-radius: 7px; overflow: hidden; position: relative; }
+  .tp-ic img { position: absolute; width: 142%; height: 142%; top: 50%; left: 50%; transform: translate(-50%, -50%); object-fit: cover; }
+  .tp-brand b { font-size: 13.5px; font-weight: 650; display: block; line-height: 1.15; }
+  .tp-brand span { font-size: 11px; color: var(--ink-3); }
+  .tp-open {
+    font-size: 12px; font-weight: 550; color: var(--ink-2); padding: 4px 10px; border-radius: 7px;
+    background: var(--surface-2); border: 1px solid var(--line); text-decoration: none;
+  }
+
+  .tp-hero { padding: 14px 16px 12px; display: grid; gap: 9px; border-bottom: 1px solid var(--line); }
+  .tp-hero-top { display: flex; align-items: baseline; justify-content: space-between; }
+  .tp-hero-top b { font-family: var(--font-display); font-size: 28px; font-weight: 650; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+  .tp-hero-top span { font-size: 11.5px; color: var(--ink-3); }
+  .tp-strip { display: flex; height: 6px; border-radius: 99px; gap: 2.5px; overflow: hidden; }
+  .tp-strip i { border-radius: 99px; }
+
+  .tp-apps { list-style: none; margin: 0; padding: 10px 14px; display: grid; gap: 8px; }
+  .tp-apps li { display: grid; grid-template-columns: 24px 1fr auto; align-items: center; gap: 10px; font-size: 13px; }
+  .tp-apps .t { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--ink-2); }
+
+  .tp-act { padding: 8px 14px 12px; display: grid; gap: 8px; }
+  .tp-act .btn { width: 100%; justify-content: center; height: 36px; font-size: 13px; }
+  .tp-foot {
+    padding: 10px 16px; border-top: 1px solid var(--line); background: rgba(255,255,255,0.02);
+    display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: var(--ink-2);
+  }
+  .tp-pause { display: flex; align-items: center; gap: 8px; }
+
+  /* Windows 11 Taskbar */
+  .taskbar {
+    width: 100%; height: 48px; background: rgba(18, 20, 26, 0.88); backdrop-filter: blur(18px);
+    border-top: 1px solid rgba(255,255,255,0.08);
+    display: flex; align-items: center; justify-content: flex-end; gap: 14px; padding: 0 18px;
+  }
+  .tb-icons { display: flex; align-items: center; gap: 12px; color: var(--ink-2); font-size: 12px; }
+  .tb-sqrn {
+    width: 28px; height: 28px; border-radius: 7px; background: rgba(139, 133, 255, 0.16);
+    border: 1px solid rgba(139, 133, 255, 0.35); display: grid; place-items: center;
+  }
+  .tb-clock { text-align: right; line-height: 1.25; font-size: 11.5px; color: var(--ink); font-variant-numeric: tabular-nums; }
+  .tb-clock span { display: block; color: var(--ink-2); font-size: 11px; }
+
+  /* ---------- RIGHT: + ADD FOCUS RULE DIALOG ---------- */
+  .dlg-stage {
+    background: #0e1015; display: grid; place-items: center; padding: 24px;
+  }
+  .dlg {
+    width: 446px; background: var(--surface); border: 1px solid var(--line-strong);
+    border-radius: 16px; box-shadow: var(--shadow-pop); overflow: hidden;
+  }
+  .dlg-h { padding: 16px 20px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; align-items: center; }
+  .dlg-h b { font-size: 15px; font-weight: 650; }
+  .dlg-body { padding: 18px 20px; display: grid; gap: 16px; }
+  .field { display: grid; gap: 7px; }
+  .field label { font-size: 12px; font-weight: 600; color: var(--ink-2); }
+
+  .target-pick {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 9px 12px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--line-strong);
+  }
+  .target-pick-l { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 13.5px; }
+  .target-pick svg.chv { width: 15px; height: 15px; color: var(--ink-3); }
+
+  .cond-row { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: center; }
+  .num-input {
+    display: flex; align-items: center; gap: 8px; padding: 0 12px; height: 36px; border-radius: 10px;
+    background: var(--surface-2); border: 1px solid var(--line-strong); font-size: 13.5px; font-weight: 600;
+  }
+  .num-input span { color: var(--ink-3); font-weight: 400; font-size: 12.5px; }
+
+  .mode-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .mcard {
+    padding: 12px 13px; border-radius: 12px; background: var(--surface-2); border: 1.5px solid var(--line);
+    display: grid; gap: 4px; text-align: left;
+  }
+  .mcard.sel { border-color: var(--warn); background: color-mix(in srgb, var(--warn) 10%, var(--surface-2)); }
+  .mcard b { font-size: 13px; font-weight: 600; display: flex; align-items: center; gap: 6px; }
+  .mcard.sel b { color: var(--warn); }
+  .mcard b svg { width: 14px; height: 14px; }
+  .mcard span { font-size: 11.5px; color: var(--ink-3); line-height: 1.35; }
+
+  .dlg-f {
+    padding: 14px 20px; border-top: 1px solid var(--line); background: rgba(255,255,255,0.015);
+    display: flex; justify-content: flex-end; gap: 10px;
+  }
+</style>
+</head>
+<body>
+  <div class="head">
+    <h1>System Tray &amp; Quick Rule Creation</h1>
+    <span>Fast glance from Windows 11 tray using approved Icon 1 + streamlined Add Rule modal</span>
+  </div>
+
+  <div class="stage">
+    <!-- LEFT: WINDOWS 11 SYSTEM TRAY POPUP -->
+    <section class="panel-box">
+      <div class="box-cap"><b>Windows 11 System Tray Popover</b><span>Click tray icon · instant glance &amp; focus toggle</span></div>
+      <div class="win-bg">
+        <div class="tray-pop">
+          <div class="tp-head">
+            <div class="tp-brand">
+              <div class="tp-ic"><img src="assets/icon_orig.jpg" alt="SQRN"></div>
+              <div><b>SQRN</b><span>Synced · ROG Strix + Galaxy S25</span></div>
+            </div>
+            <a class="tp-open" href="#">Open app</a>
+          </div>
+          <div class="tp-hero">
+            <div class="tp-hero-top"><b>6h 42m</b><span>Today · 46m overlap</span></div>
+            <div class="tp-strip">
+              <i style="flex:36;background:var(--c-dev)"></i>
+              <i style="flex:21;background:var(--c-study)"></i>
+              <i style="flex:15;background:var(--c-ent)"></i>
+              <i style="flex:13;background:var(--c-comm)"></i>
+              <i style="flex:15;background:var(--c-games)"></i>
+            </div>
+          </div>
+          <ul class="tp-apps" id="tp-apps"></ul>
+          <div class="tp-act">
+            <button class="btn primary" id="tp-focus"></button>
+          </div>
+          <div class="tp-foot">
+            <div class="tp-pause"><div class="switch" role="switch" aria-checked="false"></div><span>Pause tracking</span></div>
+            <span class="faint">Quit</span>
+          </div>
+        </div>
+
+        <div class="taskbar">
+          <div class="tb-icons">
+            <span>EN</span>
+            <div class="tb-sqrn" title="SQRN Tray Icon">
+              <svg width="16" height="16" viewBox="0 0 64 64"><rect x="18" y="14" width="38" height="14" rx="7" fill="#F1F2F6"/><rect x="8" y="34" width="38" height="14" rx="7" fill="#F1F2F6" opacity=".45"/><ellipse cx="32" cy="31" rx="10" ry="3.5" fill="#8B85FF"/></svg>
+            </div>
+          </div>
+          <div class="tb-clock">17:12<span>29.11.2026</span></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- RIGHT: + ADD RULE DIALOG -->
+    <section class="panel-box">
+      <div class="box-cap"><b>Focus · Add Blocking Rule</b><span>Only Soft Nudge &amp; Hard User-Space Block</span></div>
+      <div class="dlg-stage">
+        <div class="dlg">
+          <div class="dlg-h"><b>New blocking rule</b><span class="faint" style="font-size:12px">Synced to all devices</span></div>
+          <div class="dlg-body">
+            <div class="field">
+              <div style="display:flex;justify-content:space-between;align-items:center">
+                <label>Target</label>
+                <div class="mini-seg"><button aria-pressed="true">App</button><button aria-pressed="false">Category</button></div>
+              </div>
+              <div class="target-pick">
+                <div class="target-pick-l" id="dlg-app"></div>
+                <span id="dlg-chv"></span>
+              </div>
+            </div>
+
+            <div class="field">
+              <label>Trigger condition</label>
+              <div class="cond-row">
+                <div class="seg" style="width:100%;display:grid;grid-template-columns:1fr 1fr 1fr">
+                  <button aria-pressed="true" style="padding:6px 8px;font-size:12.5px">Daily limit</button>
+                  <button aria-pressed="false" style="padding:6px 8px;font-size:12.5px">Schedule</button>
+                  <button aria-pressed="false" style="padding:6px 8px;font-size:12.5px">Focus only</button>
+                </div>
+                <div class="num-input num">45 <span>min / day</span></div>
+              </div>
+            </div>
+
+            <div class="field">
+              <label>Enforcement mode</label>
+              <div class="mode-cards">
+                <div class="mcard sel">
+                  <b id="mc-soft"></b>
+                  <span>10s mindful pause overlay with +10m snooze option</span>
+                </div>
+                <div class="mcard">
+                  <b id="mc-hard"></b>
+                  <span>Instant window close in user-space · zero kernel driver</span>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="dlg-f">
+            <button class="btn">Cancel</button>
+            <button class="btn primary">Save rule</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+<script src="sqrn.js"></script>
+<script>
+  document.getElementById("tp-apps").innerHTML = [
+    ["intellij", "IntelliJ IDEA", "2h 05m"],
+    ["obsidian", "Obsidian", "1h 12m"],
+    ["youtube", "YouTube", "1h 06m"],
+  ].map(([id, n, t]) => `<li>${appIcon(id, 24)}<span>${n}</span><span class="t">${t}</span></li>`).join("");
+  document.getElementById("tp-focus").innerHTML = icon("timer") + " Start 45m Focus";
+  document.getElementById("dlg-app").innerHTML = appIcon("youtube", 26) + "<span>YouTube</span>";
+  document.getElementById("dlg-chv").innerHTML = icon("chevD", "chv");
+  document.getElementById("mc-soft").innerHTML = icon("timer") + " Soft Nudge";
+  document.getElementById("mc-hard").innerHTML = icon("lock") + " Hard Block";
+</script>
+</body>
+</html>

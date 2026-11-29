@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SQRN — Settings · Appearance & Devices</title>
+<link rel="stylesheet" href="sqrn.css">
+<style>
+  .sgrid { display: grid; grid-template-columns: 224px 1fr; gap: 22px; min-height: 0; }
+  .snav { padding: 12px; display: grid; align-content: start; gap: 3px; }
+  .snav a {
+    display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 9px;
+    color: var(--ink-2); text-decoration: none; font-weight: 500; font-size: 13.5px;
+  }
+  .snav a svg { width: 16px; height: 16px; color: var(--ink-3); }
+  .snav a[aria-current="page"] { background: var(--surface-3); color: var(--ink); }
+  .snav a[aria-current="page"] svg { color: var(--ink); }
+
+  .scontent { padding: 18px 26px 20px; display: grid; align-content: start; gap: 18px; overflow: hidden; }
+  .ssec { display: grid; gap: 11px; padding-bottom: 17px; border-bottom: 1px solid var(--line); }
+  .ssec:last-child { border-bottom: 0; padding-bottom: 0; }
+  .ssec-h { display: flex; justify-content: space-between; align-items: baseline; }
+  .ssec h2 { margin: 0; font-size: 15px; font-weight: 600; }
+  .ssec p.desc { margin: 0; font-size: 12.5px; color: var(--ink-3); }
+
+  /* Theme picker cards */
+  .themes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  .tcard {
+    border-radius: 12px; border: 1.5px solid var(--line); background: var(--surface-2);
+    padding: 9px 10px; display: grid; gap: 8px; cursor: pointer; text-align: left;
+  }
+  .tcard[aria-pressed="true"] { border-color: var(--brand); background: var(--brand-soft); }
+  .tmini { height: 52px; border-radius: 8px; padding: 7px; display: grid; grid-template-columns: 1fr 1.2fr; gap: 6px; border: 1px solid rgba(128,128,128,.18); }
+  .tmini.dark { background: #111214; }
+  .tmini.dark span { background: #202125; border-radius: 5px; }
+  .tmini.light { background: #f4f3ef; }
+  .tmini.light span { background: #ffffff; border: 1px solid #e4e2dc; border-radius: 5px; }
+  .tmini.sys { background: linear-gradient(115deg, #111214 50%, #f4f3ef 50%); }
+  .tmini.sys span:first-child { background: #202125; border-radius: 5px; }
+  .tmini.sys span:last-child { background: #ffffff; border-radius: 5px; }
+  .tlabel { display: flex; align-items: center; justify-content: space-between; font-size: 13px; font-weight: 550; }
+  .tlabel .dot-sel { width: 16px; height: 16px; border-radius: 50%; display: grid; place-items: center; background: var(--brand); color: #111214; }
+  .tlabel .dot-sel svg { width: 10px; height: 10px; }
+
+  /* Device visibility list */
+  .dlist { display: grid; gap: 8px; }
+  .drow {
+    display: grid; grid-template-columns: 36px 1fr auto auto; align-items: center; gap: 14px;
+    padding: 11px 14px; border-radius: 11px; background: var(--surface-2);
+  }
+  .drow-ic { width: 36px; height: 36px; border-radius: 9px; background: var(--surface-3); display: grid; place-items: center; color: var(--ink); }
+  .drow-ic svg { width: 18px; height: 18px; }
+  .drow-name { font-weight: 600; font-size: 13.5px; display: flex; align-items: center; gap: 8px; }
+  .drow-badge { font-size: 11px; font-weight: 500; padding: 1px 7px; border-radius: 999px; background: var(--surface-3); color: var(--ink-2); }
+  .drow-meta { font-size: 12px; color: var(--ink-3); }
+  .drow-stat { font-size: 12px; color: var(--ink-2); }
+
+  /* Chart & Widget Preferences */
+  .pref-row { display: flex; align-items: center; justify-content: space-between; gap: 20px; }
+  .pref-row b { display: block; font-size: 13.5px; font-weight: 600; }
+  .pref-row span { font-size: 12.5px; color: var(--ink-3); }
+  .note-inline {
+    display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: 10px;
+    background: var(--surface-2); color: var(--ink-2); font-size: 12.5px;
+  }
+  .note-inline svg { width: 15px; height: 15px; color: var(--brand); flex: none; }
+</style>
+</head>
+<body>
+<div class="window">
+  <header class="appbar"></header>
+  <main class="page">
+    <div style="display:flex;align-items:baseline;gap:14px">
+      <h1>Settings</h1>
+      <span class="faint" style="font-size:13px">Appearance, devices, chart defaults &amp; custom colors</span>
+    </div>
+
+    <section class="sgrid">
+      <nav class="panel snav" id="snav" aria-label="Settings sections"></nav>
+
+      <div class="panel scontent">
+        <div class="ssec">
+          <div class="ssec-h">
+            <h2>Appearance &amp; Language</h2>
+            <div class="mini-seg" role="group" aria-label="Interface language">
+              <button aria-pressed="true">English</button>
+              <button aria-pressed="false">Русский</button>
+            </div>
+          </div>
+          <div class="themes">
+            <button class="tcard" aria-pressed="true">
+              <div class="tmini dark"><span></span><span></span></div>
+              <div class="tlabel"><span>Dark</span><span class="dot-sel" id="chk"></span></div>
+            </button>
+            <button class="tcard" aria-pressed="false">
+              <div class="tmini light"><span></span><span></span></div>
+              <div class="tlabel"><span>Light</span></div>
+            </button>
+            <button class="tcard" aria-pressed="false">
+              <div class="tmini sys"><span></span><span></span></div>
+              <div class="tlabel"><span>System</span></div>
+            </button>
+          </div>
+        </div>
+
+        <div class="ssec">
+          <div class="ssec-h">
+            <h2>Devices shown in statistics</h2>
+            <p class="desc">Choose default devices visible in Activity &amp; Widgets</p>
+          </div>
+          <div class="dlist" id="dlist"></div>
+        </div>
+
+        <div class="ssec">
+          <div class="ssec-h">
+            <h2>Donut chart &amp; Android Chart Widget</h2>
+            <p class="desc">Synced to your resizable Android donut widget</p>
+          </div>
+          <div class="pref-row">
+            <div>
+              <b>Chart grouping</b>
+              <span>Display daily donut and Android chart widget by categories or by individual apps</span>
+            </div>
+            <div class="seg" role="group" aria-label="Chart grouping">
+              <button aria-pressed="true">By Categories</button>
+              <button aria-pressed="false">By Apps</button>
+            </div>
+          </div>
+          <div class="pref-row">
+            <div>
+              <b>Custom palette</b>
+              <span>Use your assigned colors for categories and per-app overrides</span>
+            </div>
+            <button class="btn" id="edit-colors"></button>
+          </div>
+          <div class="note-inline" id="widget-note"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+<script src="sqrn.js"></script>
+<script>
+  shell("settings");
+  const snav = [
+    ["appearance", "Appearance & Devices", "sun"],
+    ["categories", "Categories & Colors", "palette"],
+    ["privacy", "Privacy Zones", "shield"],
+    ["sync", "Sync & Local API", "sync"],
+  ];
+  document.getElementById("snav").innerHTML = snav.map(([id, l, ic]) =>
+    `<a href="#" ${id === "appearance" ? 'aria-current="page"' : ""}>${icon(ic)}<span>${l}</span></a>`
+  ).join("");
+  document.getElementById("chk").innerHTML = icon("check");
+  document.getElementById("edit-colors").innerHTML = icon("palette") + " Edit colors";
+  document.getElementById("widget-note").innerHTML = icon("info") + "<span>Note: Android 2×2 Top-3 widget transparency and background color are customized directly in Android’s home-screen widget menu.</span>";
+
+  const devs = [
+    { name: "ROG Strix G533ZM", badge: "This PC", icon: "monitor", meta: "Windows 11 · Synced just now", on: true },
+    { name: "Galaxy S25 Ultra", badge: "Android 16", icon: "phone", meta: "Synced 12s ago · 2 active widgets", on: true },
+    { name: "MacBook Pro (Vepa)", badge: "macOS", icon: "laptop", meta: "Synced 4m ago · Hidden from default stats", on: false },
+  ];
+  document.getElementById("dlist").innerHTML = devs.map((d) => `
+    <div class="drow">
+      <div class="drow-ic">${icon(d.icon)}</div>
+      <div>
+        <div class="drow-name">${d.name} <span class="drow-badge">${d.badge}</span></div>
+        <div class="drow-meta">${d.meta}</div>
+      </div>
+      <span class="drow-stat">${d.on ? "Shown" : "Hidden"}</span>
+      <div class="switch ${d.on ? "on" : ""}" role="switch" aria-checked="${d.on}"></div>
+    </div>
+  `).join("");
+</script>
+</body>
+</html>

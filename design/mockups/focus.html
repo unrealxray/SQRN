@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SQRN — Focus & Blocking</title>
+<link rel="stylesheet" href="sqrn.css">
+<style>
+  .fgrid { display: grid; grid-template-columns: 1fr 446px; gap: 18px; min-height: 0; }
+  .fhead { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+  .fhead-left { display: flex; align-items: baseline; gap: 14px; }
+  .fhead-sub { color: var(--ink-3); font-size: 13px; }
+  .fhead-actions { display: flex; align-items: center; gap: 10px; }
+
+  /* Rules list panel */
+  .rules-panel { display: grid; grid-template-rows: auto 1fr auto; min-height: 0; }
+  .rules { list-style: none; margin: 0; padding: 10px 14px 12px; display: grid; align-content: start; gap: 6px; }
+  .rule {
+    display: grid; grid-template-columns: 38px 1fr auto auto; align-items: center; gap: 14px;
+    padding: 13px 14px; border-radius: 12px; background: var(--surface-2); border: 1px solid transparent;
+  }
+  .rule.selected { border-color: var(--line-strong); background: color-mix(in srgb, var(--surface-3) 65%, var(--surface-2)); }
+  .rule.off { opacity: 0.54; }
+  .rule-ic {
+    width: 38px; height: 38px; border-radius: 10px; display: grid; place-items: center;
+    font-weight: 700; font-size: 14px; color: #fff; flex: none;
+  }
+  .rule-info { min-width: 0; display: grid; gap: 3px; }
+  .rule-top { display: flex; align-items: center; gap: 8px; }
+  .rule-name { font-weight: 600; font-size: 14px; }
+  .rule-scope { font-size: 11.5px; color: var(--ink-3); padding: 1px 7px; border-radius: 6px; background: var(--surface-3); }
+  .rule-meta { color: var(--ink-2); font-size: 12.5px; display: flex; align-items: center; gap: 10px; }
+  .rule-meta .used { color: var(--warn); font-variant-numeric: tabular-nums; font-weight: 500; }
+  .rule-meta .safe { color: var(--ink-3); font-variant-numeric: tabular-nums; }
+
+  /* 2-way blocking mode switch per rule */
+  .mode-pill {
+    display: inline-flex; padding: 2px; gap: 2px;
+    background: var(--surface); border: 1px solid var(--line); border-radius: 9px;
+  }
+  .mode-pill button {
+    border: 0; background: transparent; padding: 5px 10px; border-radius: 7px;
+    font-size: 12px; font-weight: 550; color: var(--ink-3); cursor: pointer;
+    display: inline-flex; align-items: center; gap: 5px;
+  }
+  .mode-pill button svg { width: 13px; height: 13px; }
+  .mode-pill button[data-mode="soft"][aria-pressed="true"] {
+    background: color-mix(in srgb, var(--warn) 18%, var(--surface-2));
+    color: var(--warn);
+  }
+  .mode-pill button[data-mode="hard"][aria-pressed="true"] {
+    background: color-mix(in srgb, var(--danger) 18%, var(--surface-2));
+    color: var(--danger);
+  }
+
+  .rules-foot {
+    padding: 13px 22px 15px; border-top: 1px solid var(--line);
+    display: flex; align-items: center; gap: 10px; color: var(--ink-3); font-size: 12.5px;
+  }
+  .rules-foot svg { width: 15px; height: 15px; flex: none; color: var(--ink-2); }
+
+  /* Right column: Two clean live previews of blocking modes */
+  .previews { display: grid; grid-template-rows: 1fr 1fr; gap: 18px; min-height: 0; }
+  .pv { padding: 18px 20px 20px; display: grid; grid-template-rows: auto 1fr; gap: 14px; }
+  .pv-h { display: flex; align-items: center; justify-content: space-between; }
+  .pv-h h2 { margin: 0; font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+  .tag-soft { font-size: 11.5px; font-weight: 600; padding: 3px 9px; border-radius: 999px; background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
+  .tag-hard { font-size: 11.5px; font-weight: 600; padding: 3px 9px; border-radius: 999px; background: color-mix(in srgb, var(--danger) 16%, transparent); color: var(--danger); }
+
+  /* Simulated Windows user-space overlay mockup */
+  .scrim {
+    border-radius: 12px; border: 1px solid var(--line-strong);
+    background: linear-gradient(160deg, #16171b 0%, #101114 100%);
+    padding: 20px 22px; display: grid; align-content: center; justify-items: center; text-align: center; gap: 10px;
+    position: relative; overflow: hidden;
+  }
+  [data-theme="light"] .scrim { background: linear-gradient(160deg, #f6f5f1 0%, #eae8e1 100%); }
+  .scrim-ring {
+    width: 52px; height: 52px; position: relative; display: grid; place-items: center;
+  }
+  .scrim-ring svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
+  .scrim-ring b { font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--warn); }
+  .scrim-lock {
+    width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center;
+    background: color-mix(in srgb, var(--danger) 16%, var(--surface-2)); color: var(--danger);
+  }
+  .scrim-lock svg { width: 22px; height: 22px; }
+  .scrim h3 { margin: 0; font-size: 15px; font-weight: 650; }
+  .scrim p { margin: 0; font-size: 12.5px; color: var(--ink-2); max-width: 310px; }
+  .scrim-btns { display: flex; gap: 8px; margin-top: 4px; }
+  .scrim-btns .btn { height: 32px; font-size: 12.5px; padding: 0 14px; border-radius: 8px; }
+  .scrim-btns .btn.muted-dis { opacity: 0.45; cursor: default; }
+  .scrim-note { font-size: 11.5px; color: var(--ink-3); }
+</style>
+</head>
+<body>
+<div class="window">
+  <header class="appbar"></header>
+  <main class="page">
+    <div class="fhead">
+      <div class="fhead-left">
+        <h1>Focus &amp; Blocking</h1>
+        <span class="fhead-sub">Toggle Soft Nudge or Hard User-Space Block per rule</span>
+      </div>
+      <div class="fhead-actions">
+        <button class="btn" id="start-focus"></button>
+        <button class="btn primary" id="add-rule"></button>
+      </div>
+    </div>
+
+    <section class="fgrid">
+      <div class="panel rules-panel">
+        <div class="panel-h">
+          <h2>Active rules</h2>
+          <span class="aside">4 rules · synced to ROG Strix + Galaxy S25</span>
+        </div>
+        <ul class="rules" id="rules"></ul>
+        <div class="rules-foot" id="foot"></div>
+      </div>
+
+      <div class="previews">
+        <div class="panel pv">
+          <div class="pv-h">
+            <h2>Soft Nudge</h2>
+            <span class="tag-soft">10s mindful pause</span>
+          </div>
+          <div class="scrim">
+            <div class="scrim-ring">
+              <svg viewBox="0 0 52 52">
+                <circle cx="26" cy="26" r="22" fill="none" stroke="var(--surface-3)" stroke-width="3.5"/>
+                <circle cx="26" cy="26" r="22" fill="none" stroke="var(--warn)" stroke-width="3.5" stroke-dasharray="138.2" stroke-dashoffset="41.5" stroke-linecap="round"/>
+              </svg>
+              <b>7s</b>
+            </div>
+            <h3>Pause before opening YouTube</h3>
+            <p>You already spent 45m on YouTube today across Galaxy S25 and ROG Strix.</p>
+            <div class="scrim-btns">
+              <button class="btn primary">Close YouTube</button>
+              <button class="btn muted-dis">Allow 10m (7s)</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel pv">
+          <div class="pv-h">
+            <h2>Hard User-Space Block</h2>
+            <span class="tag-hard">Instant close · no driver</span>
+          </div>
+          <div class="scrim">
+            <div class="scrim-lock" id="lock-ic"></div>
+            <h3>Steam is blocked until 13:00</h3>
+            <p>Closed automatically by your Study Schedule rule. Runs strictly in user-space.</p>
+            <div class="scrim-btns">
+              <button class="btn primary">Back to IntelliJ IDEA</button>
+              <button class="btn ghost">Edit rule</button>
+            </div>
+            <span class="scrim-note">No kernel driver · zero anti-cheat conflicts</span>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+<script src="sqrn.js"></script>
+<script>
+  shell("focus");
+  document.getElementById("start-focus").innerHTML = icon("timer") + " Start 45m Focus";
+  document.getElementById("add-rule").innerHTML = icon("plus") + " Add rule";
+  document.getElementById("lock-ic").innerHTML = icon("lock");
+
+  const RULES = [
+    { name: "YouTube", scope: "App", appId: "youtube", cat: "ent", cond: "Daily limit · 45m", status: "45m / 45m reached", warn: true, mode: "soft", on: true, sel: true },
+    { name: "Steam", scope: "App", appId: "steam", cat: "games", cond: "Study schedule · 09:00–13:00", status: "Active now", warn: true, mode: "hard", on: true },
+    { name: "Social", scope: "Category", cat: "social", cond: "Daily limit · 30m", status: "14m / 30m used", warn: false, mode: "soft", on: true },
+    { name: "Telegram", scope: "App", appId: "telegram", cat: "comm", cond: "During Focus Session", status: "Standby", warn: false, mode: "hard", on: true },
+    { name: "Games", scope: "Category", cat: "games", cond: "Night wind-down · 23:00–07:00", status: "Paused", warn: false, mode: "hard", on: false },
+  ];
+
+  document.getElementById("rules").innerHTML = RULES.map((r) => `
+    <li class="rule ${r.sel ? "selected" : ""} ${r.on ? "" : "off"}">
+      ${r.appId ? appIcon(r.appId, 38) : catBadge(r.cat, 38)}
+      <div class="rule-info">
+        <div class="rule-top">
+          <span class="rule-name">${r.name}</span>
+          <span class="rule-scope">${r.scope}</span>
+        </div>
+        <div class="rule-meta">
+          <span>${r.cond}</span>
+          <span class="${r.warn ? "used" : "safe"}">· ${r.status}</span>
+        </div>
+      </div>
+      <div class="mode-pill" role="group" aria-label="Block type">
+        <button data-mode="soft" aria-pressed="${r.mode === "soft"}">${icon("timer")} Soft Nudge</button>
+        <button data-mode="hard" aria-pressed="${r.mode === "hard"}">${icon("lock")} Hard Block</button>
+      </div>
+      <div class="switch ${r.on ? "on" : ""}" role="switch" aria-checked="${r.on}"></div>
+    </li>
+  `).join("");
+
+  document.getElementById("foot").innerHTML = icon("shield") + "<span>Both modes run strictly in user-space (overlay pause or window close). Kernel/driver blocking is permanently disabled.</span>";
+</script>
+</body>
+</html>

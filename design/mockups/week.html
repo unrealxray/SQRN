@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SQRN — Activity · Week</title>
+<link rel="stylesheet" href="sqrn.css">
+<style>
+  .wk { display: grid; grid-template-columns: 1fr 372px; gap: 18px; min-height: 0; }
+  .chart { position: relative; display: grid; grid-template-rows: auto 1fr; }
+  .chart svg { display: block; margin: 4px 0 0 6px; }
+  .tip {
+    position: absolute; width: 214px; padding: 12px 14px; border-radius: 12px;
+    background: var(--surface-3); border: 1px solid var(--line-strong); box-shadow: var(--shadow-pop);
+    font-size: 12.5px;
+  }
+  [data-theme="light"] .tip { background: var(--surface); }
+  .tip h3 { margin: 0 0 8px; font-size: 13px; font-weight: 600; display: flex; justify-content: space-between; }
+  .tip h3 span { font-variant-numeric: tabular-nums; }
+  .tip ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 5px; }
+  .tip li { display: grid; grid-template-columns: 9px 1fr auto; gap: 8px; align-items: center; color: var(--ink-2); }
+  .tip li b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .tip .sw { width: 9px; height: 9px; border-radius: 3px; }
+  .side { display: grid; grid-template-rows: auto auto 1fr; padding: 0 22px 18px; }
+  .total { padding: 18px 0 16px; border-bottom: 1px solid var(--line); }
+  .total .big { font-family: var(--font-display); font-size: 34px; font-weight: 650; letter-spacing: -0.02em; line-height: 1.1; }
+  .total .sub { color: var(--ink-2); margin-top: 5px; display: flex; gap: 14px; font-size: 13px; }
+  .total .down { color: var(--ok); font-weight: 500; }
+  .side h3 { font-size: 12.5px; color: var(--ink-3); font-weight: 600; margin: 16px 0 4px; }
+  .best { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 14px 0; border-bottom: 1px solid var(--line); }
+  .best div { display: grid; gap: 2px; }
+  .best span { color: var(--ink-3); font-size: 12px; }
+  .best b { font-weight: 600; font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<div class="window">
+  <header class="appbar"></header>
+  <main class="page">
+    <div id="tb"></div>
+    <section class="wk">
+      <div class="panel chart">
+        <div class="panel-h">
+          <h2>Daily screen time</h2>
+          <div class="mini-seg" role="group" aria-label="Bar display">
+            <button aria-pressed="true">By category</button>
+            <button aria-pressed="false">Total only</button>
+          </div>
+        </div>
+        <div id="chart"></div>
+        <div class="tip" id="tip"></div>
+      </div>
+      <aside class="panel side">
+        <div class="total">
+          <div class="big num" id="wtotal"></div>
+          <div class="sub"><span id="wavg"></span><span class="down">−3h 10m vs last week</span></div>
+        </div>
+        <div class="best">
+          <div><span>Peak day</span><b>Sat · 9h 05m</b></div>
+          <div><span>Lightest day</span><b>Wed · 4h 05m</b></div>
+        </div>
+        <div><h3>Categories</h3><ul class="legend" id="legend"></ul></div>
+      </aside>
+    </section>
+  </main>
+</div>
+<script src="sqrn.js"></script>
+<script>
+  shell("activity");
+  document.getElementById("tb").innerHTML = toolbar("week", "23 – 29 Nov 2026");
+
+  const W = 816, H = 562, L = 44, R = 94, T = 44, B = 58;
+  const pw = W - L - R, ph = H - T - B, maxM = 600;
+  const y = (m) => T + ph - (m / maxM) * ph;
+  const hovered = 5; // Saturday hover preview
+  let s = "";
+
+  // Y gridlines
+  for (let hh = 0; hh <= 10; hh += 2) {
+    s += `<line class="grid-line" x1="${L}" x2="${W - R}" y1="${y(hh * 60)}" y2="${y(hh * 60)}" ${hh ? 'stroke-dasharray="2 4"' : ""}/>`;
+    s += `<text class="axis" x="${L - 12}" y="${y(hh * 60) + 4}" text-anchor="end">${hh}h</text>`;
+  }
+
+  const slot = pw / 7, bw = 52;
+  const order = ["dev", "study", "ent", "comm", "games", "browse", "faith"];
+  s = chartGradDefs("wk") + s;
+
+  // Subtle column highlight behind hovered day (Sat)
+  const hx = L + slot * hovered + 6;
+  s += `<rect x="${hx}" y="${T - 12}" width="${slot - 12}" height="${ph + 12}" rx="14" fill="var(--surface-2)" stroke="var(--line)" stroke-width="1" opacity="0.85"/>`;
+
+  // Average dashed line + dedicated right-gutter label
+  const avg = WEEK.reduce((a, d) => a + d.total, 0) / 7;
+  s += `<line x1="${L}" x2="${W - R + 8}" y1="${y(avg)}" y2="${y(avg)}" stroke="var(--ink-3)" stroke-width="1.2" stroke-dasharray="5 5"/>`;
+  s += `<rect x="${W - R + 10}" y="${y(avg) - 11}" width="80" height="22" rx="6" fill="var(--surface-3)" stroke="var(--line-strong)" stroke-width="1"/>`;
+  s += `<text x="${W - R + 50}" y="${y(avg) + 4}" text-anchor="middle" font-size="11.5" font-weight="550" fill="var(--ink)" class="num">avg ${fmt(avg)}</text>`;
+
+  WEEK.forEach((d, i) => {
+    const x = L + slot * i + (slot - bw) / 2;
+    const top = y(d.total);
+    const isHov = i === hovered;
+    s += drawStackedCapsules(x, bw, d.parts, y, order, {
+      gap: 3, rx: 6, prefix: "wk", opacity: isHov ? 1 : 0.62, active: isHov
+    });
+    s += `<text x="${x + bw / 2}" y="${top - 10}" text-anchor="middle" font-size="12.5" font-weight="${isHov ? 700 : 550}" fill="${isHov ? "var(--ink)" : "var(--ink-2)"}" class="num">${fmt(d.total)}</text>`;
+    const lc = d.today || isHov ? "var(--ink)" : "var(--ink-2)";
+    s += `<text x="${x + bw / 2}" y="${H - B + 24}" text-anchor="middle" font-size="13" font-weight="${d.today || isHov ? 650 : 500}" fill="${lc}">${d.day}</text>`;
+    s += `<text x="${x + bw / 2}" y="${H - B + 42}" text-anchor="middle" font-size="11.5" fill="var(--ink-3)">${d.today ? "Today" : d.date + " Nov"}</text>`;
+  });
+
+  document.getElementById("chart").innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Screen time per day this week">${s}</svg>`;
+
+  // Tooltip positioned cleanly to the left of Saturday bar in upper space above Fri
+  const sat = WEEK[hovered];
+  const tip = document.getElementById("tip");
+  const parts = [...sat.parts].sort((a, b) => b.m - a.m).slice(0, 5);
+  tip.innerHTML = `<h3>Sat, 28 Nov <span>${fmt(sat.total)}</span></h3><ul>${parts
+    .map((p) => `<li><i class="sw" style="background:${cvar(p.k)}"></i>${CATS[p.k].name}<b>${fmt(p.m)}</b></li>`).join("")}</ul>`;
+  const sx = L + slot * hovered + (slot - bw) / 2;
+  tip.style.left = sx - 214 - 16 + "px";
+  tip.style.top = 56 + "px";
+
+  const total = WEEK.reduce((a, d) => a + d.total, 0);
+  document.getElementById("wtotal").textContent = fmt(total);
+  document.getElementById("wavg").textContent = `${fmt(avg)} per day`;
+  const ct = {};
+  WEEK.forEach((d) => d.parts.forEach((p) => (ct[p.k] = (ct[p.k] || 0) + p.m)));
+  document.getElementById("legend").innerHTML = Object.entries(ct).sort((a, b) => b[1] - a[1])
+    .map(([k, m]) => `<li><i class="sw" style="background:${cvar(k)}"></i><span>${CATS[k].name}</span><span class="pct num">${((m / total) * 100).toFixed(0)}%</span><span class="t">${fmt(m)}</span></li>`).join("");
+</script>
+</body>
+</html>

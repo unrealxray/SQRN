@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SQRN — Settings · Categories & Colors</title>
+<link rel="stylesheet" href="sqrn.css">
+<style>
+  .sgrid { display: grid; grid-template-columns: 224px 1fr; gap: 22px; min-height: 0; }
+  .snav { padding: 12px; display: grid; align-content: start; gap: 3px; }
+  .snav a {
+    display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 9px;
+    color: var(--ink-2); text-decoration: none; font-weight: 500; font-size: 13.5px;
+  }
+  .snav a svg { width: 16px; height: 16px; color: var(--ink-3); }
+  .snav a[aria-current="page"] { background: var(--surface-3); color: var(--ink); }
+  .snav a[aria-current="page"] svg { color: var(--ink); }
+
+  .cat-work { display: grid; grid-template-columns: 332px 1fr; gap: 18px; min-height: 0; }
+  .cpanel { display: grid; grid-template-rows: auto 1fr auto; min-height: 0; }
+  .clist { list-style: none; margin: 0; padding: 8px 12px; display: grid; align-content: start; gap: 2px; overflow: hidden; }
+  .clist li {
+    display: grid; grid-template-columns: 24px 1fr auto; align-items: center; gap: 10px;
+    padding: 4px 10px; border-radius: 8px; cursor: pointer;
+  }
+  .clist li.sel { background: var(--surface-3); }
+  .clist .sw { width: 14px; height: 14px; border-radius: 4.5px; border: 1px solid rgba(255,255,255,.22); }
+  .clist .cn { font-weight: 550; font-size: 13px; }
+  .clist .cnt { color: var(--ink-3); font-size: 12px; font-variant-numeric: tabular-nums; }
+
+  /* Inline color editor pinned cleanly at bottom of Categories panel (zero overlap!) */
+  .cpick {
+    border-top: 1px solid var(--line); background: var(--surface-2);
+    padding: 12px 16px 14px; display: grid; gap: 10px; border-radius: 0 0 var(--radius-l) var(--radius-l);
+  }
+  .cpick-h { display: flex; justify-content: space-between; align-items: center; font-size: 12.5px; font-weight: 600; }
+  .cpick-h span { color: var(--ink-3); font-weight: 500; }
+  .swatches { display: grid; grid-template-columns: repeat(12, 1fr); gap: 5px; }
+  .swatches i {
+    height: 20px; border-radius: 5px; display: block;
+  }
+  .swatches i.active { outline: 2px solid var(--ink); outline-offset: 2px; }
+  .hexrow {
+    display: flex; align-items: center; gap: 8px; padding: 5px 10px; border-radius: 8px;
+    background: var(--surface); border: 1px solid var(--line); font-size: 12px; font-family: ui-monospace, Consolas, monospace;
+  }
+  .hexrow i { width: 13px; height: 13px; border-radius: 3.5px; display: inline-block; }
+
+  /* Right panel: App assignments & custom app colors */
+  .apanel { display: grid; grid-template-rows: auto auto 1fr; min-height: 0; }
+  .abar { display: flex; align-items: center; gap: 10px; padding: 14px 18px 8px; }
+  .search {
+    flex: 1; height: 34px; padding: 0 12px; border-radius: 9px;
+    background: var(--surface-2); border: 1px solid var(--line);
+    display: flex; align-items: center; gap: 8px; color: var(--ink-3); font-size: 13px;
+  }
+  .search svg { width: 15px; height: 15px; }
+  .arows { list-style: none; margin: 0; padding: 4px 12px 12px; display: grid; align-content: start; gap: 4px; }
+  .arow {
+    display: grid; grid-template-columns: 32px 1fr 164px 126px; align-items: center; gap: 12px;
+    padding: 8px 10px; border-radius: 10px;
+  }
+  .arow:nth-child(odd) { background: color-mix(in srgb, var(--surface-2) 55%, transparent); }
+  .arow-ic { width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center; font-weight: 700; font-size: 12.5px; color: #fff; }
+  .arow-name { font-weight: 550; font-size: 13.5px; display: flex; align-items: center; gap: 6px; }
+  .arow-name svg { width: 13px; height: 13px; color: var(--ink-3); }
+
+  .select-pill {
+    height: 30px; padding: 0 10px; border-radius: 8px; background: var(--surface-2);
+    border: 1px solid var(--line); display: flex; align-items: center; gap: 8px; font-size: 12.5px;
+  }
+  .select-pill .dot-c { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+  .select-pill svg { width: 13px; height: 13px; margin-left: auto; color: var(--ink-3); }
+
+  .color-pill {
+    height: 30px; padding: 0 10px; border-radius: 8px; background: var(--surface-2);
+    border: 1px solid var(--line); display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--ink-2);
+  }
+  .color-pill.custom { border-color: var(--line-strong); color: var(--ink); }
+  .color-pill i { width: 12px; height: 12px; border-radius: 4px; flex: none; }
+</style>
+</head>
+<body>
+<div class="window">
+  <header class="appbar"></header>
+  <main class="page">
+    <div style="display:flex;align-items:baseline;justify-content:space-between">
+      <div style="display:flex;align-items:baseline;gap:14px">
+        <h1>Categories &amp; Colors</h1>
+        <span class="faint" style="font-size:13px">Assign apps manually and pick custom colors per category or app</span>
+      </div>
+      <button class="btn primary" id="add-cat" style="height:34px;font-size:13px"></button>
+    </div>
+
+    <section class="sgrid">
+      <nav class="panel snav" id="snav" aria-label="Settings sections"></nav>
+
+      <div class="cat-work">
+        <div class="panel cpanel">
+          <div class="panel-h"><h2>Categories</h2><span class="aside">12 + custom</span></div>
+          <ul class="clist" id="clist"></ul>
+          <div class="cpick">
+            <div class="cpick-h">Study color <span>Category</span></div>
+            <div class="swatches" id="swatches"></div>
+            <div class="hexrow"><i style="background:#34d399"></i><span>#34D399</span><span style="margin-left:auto;color:var(--ink-3);font-family:var(--font)">Custom</span></div>
+          </div>
+        </div>
+
+        <div class="panel apanel">
+          <div class="panel-h"><h2>App assignments</h2><span class="aside">Color defaults to category, or override per app</span></div>
+          <div class="abar">
+            <div class="search" id="search"></div>
+            <div class="mini-seg"><button aria-pressed="true">All (10)</button><button aria-pressed="false">Uncategorized (1)</button></div>
+          </div>
+          <ul class="arows" id="arows"></ul>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+<script src="sqrn.js"></script>
+<script>
+  shell("settings");
+  const snav = [
+    ["appearance", "Appearance & Devices", "sun"],
+    ["categories", "Categories & Colors", "palette"],
+    ["privacy", "Privacy Zones", "shield"],
+    ["sync", "Sync & Local API", "sync"],
+  ];
+  document.getElementById("snav").innerHTML = snav.map(([id, l, ic]) =>
+    `<a href="#" ${id === "categories" ? 'aria-current="page"' : ""}>${icon(ic)}<span>${l}</span></a>`
+  ).join("");
+  document.getElementById("add-cat").innerHTML = icon("plus") + " New category";
+  document.getElementById("search").innerHTML = icon("search") + "<span>Filter apps…</span>";
+
+  const catList = [
+    ["dev", 4], ["study", 3], ["work", 2], ["comm", 3], ["social", 2],
+    ["ent", 3], ["games", 2], ["read", 2], ["browse", 2], ["faith", 1], ["create", 2], ["util", 3]
+  ];
+  document.getElementById("clist").innerHTML = catList.map(([k, n]) => `
+    <li class="${k === "study" ? "sel" : ""}">
+      ${catBadge(k, 24)}
+      <span class="cn">${CATS[k].name}</span>
+      <span class="cnt">${n} apps</span>
+    </li>
+  `).join("");
+
+  const palette = ["#5E8BFF","#34D399","#22D3EE","#F5B041","#F46A85","#A78BFA","#FB7D5B","#D9BE8A","#56B4E9","#E9C85B","#E273D9","#7E869A"];
+  document.getElementById("swatches").innerHTML = palette.map((hex) =>
+    `<i style="background:${hex}" class="${hex === "#34D399" ? "active" : ""}"></i>`
+  ).join("");
+
+  const apps = [
+    { id: "intellij", name: "IntelliJ IDEA", dev: "monitor", cat: "dev", custom: null },
+    { id: "obsidian", name: "Obsidian", dev: "monitor", cat: "study", custom: "#A78BFA" },
+    { id: "youtube", name: "YouTube", dev: "phone", cat: "ent", custom: "#F45D7B" },
+    { id: "telegram", name: "Telegram", dev: "phone", cat: "comm", custom: "#38BDF8" },
+    { id: "vscode", name: "VS Code", dev: "monitor", cat: "dev", custom: null },
+    { id: "steam", name: "Steam", dev: "monitor", cat: "games", custom: null },
+    { id: "anki", name: "Anki", dev: "phone", cat: "study", custom: null },
+    { id: "chrome", name: "Chrome", dev: "monitor", cat: "browse", custom: null },
+    { id: "praytime", name: "Praytime", dev: "phone", cat: "faith", custom: null },
+    { id: "notion", name: "Notion", dev: "monitor", cat: "none", custom: null },
+  ];
+  document.getElementById("arows").innerHTML = apps.map((a) => {
+    const col = a.custom || cvar(a.cat);
+    return `<li class="arow">
+      ${appIcon(a.id, 32)}
+      <div class="arow-name">${a.name} ${icon(a.dev)}</div>
+      <div class="select-pill"><span class="dot-c" style="background:${cvar(a.cat)}"></span><span>${CATS[a.cat].name}</span>${icon("chevD")}</div>
+      <div class="color-pill ${a.custom ? "custom" : ""}"><i style="background:${col}"></i><span>${a.custom ? "Custom color" : "From category"}</span></div>
+    </li>`;
+  }).join("");
+</script>
+</body>
+</html>
