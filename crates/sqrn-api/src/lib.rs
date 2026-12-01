@@ -660,12 +660,57 @@ async fn delete_privacy_rule(
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[derive(Debug, Serialize)]
+struct FocusRuleWithUsage {
+    #[serde(flatten)]
+    rule: FocusRule,
+    used_today_min: Option<u32>,
+}
+
 async fn list_focus_rules(
     State(state): State<ApiState>,
     headers: HeaderMap,
-) -> Result<Json<Vec<FocusRule>>, (StatusCode, String)> {
+) -> Result<Json<Vec<FocusRuleWithUsage>>, (StatusCode, String)> {
     check_auth(&state, &headers)?;
-    Ok(Json(state.store.list_focus_rules(false).map_err(map_err)?))
+    let rules = state.store.list_focus_rules(false).map_err(map_err)?;
+    let today = Local::now().format("%Y-%m-%d").to_string();
+    let tz = default_tz();
+    let stats = state
+        .store
+        .get_day_stats(&today, &tz, GroupBy::Category, None)
+        .ok();
+
+    let enriched = rules
+        .into_iter()
+        .map(|rule| {
+            let used_today_min = match (&rule.condition, &stats) {
+                (FocusCondition::DailyLimit { .. }, Some(st)) => {
+                    let target = rule.target_apps.first().map(|s| s.as_str()).unwrap_or("");
+                    let ms = match rule.target_kind {
+                        FocusTargetKind::App => st
+                            .apps
+                            .iter()
+                            .find(|a| a.app_id.eq_ignore_ascii_case(target))
+                            .map(|a| a.duration_ms)
+                            .unwrap_or(0),
+                        FocusTargetKind::Category => st
+                            .donut_slices
+                            .iter()
+                            .find(|s| s.id.eq_ignore_ascii_case(target))
+                            .map(|s| s.duration_ms)
+                            .unwrap_or(0),
+                    };
+                    Some((ms / 60_000).max(0) as u32)
+                }
+                _ => None,
+            };
+            FocusRuleWithUsage {
+                rule,
+                used_today_min,
+            }
+        })
+        .collect();
+    Ok(Json(enriched))
 }
 
 #[derive(Debug, Deserialize)]

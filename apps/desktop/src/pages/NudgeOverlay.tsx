@@ -49,9 +49,13 @@ export function NudgeOverlay({
       ? `Пауза перед открытием ${appName}`
       : `Pause before opening ${appName}`;
   const body =
-    lang === "ru"
-      ? `Сегодня вы уже провели ${usedMinutes} мин в ${appName} на всех устройствах.`
-      : `You already spent ${usedMinutes}m on ${appName} today across your devices.`;
+    usedMinutes > 0
+      ? lang === "ru"
+        ? `Сегодня вы уже провели ${usedMinutes} мин в ${appName} на всех устройствах.`
+        : `You already spent ${usedMinutes}m on ${appName} today across your devices.`
+      : lang === "ru"
+      ? `Сработало правило фокуса для ${appName}. Сделайте 10-секундную паузу перед продолжением.`
+      : `A focus rule matched ${appName}. Take a 10-second mindful pause before continuing.`;
 
   return (
     <div
@@ -91,7 +95,7 @@ export function NudgeOverlay({
               style={{ transition: "stroke-dashoffset 0.9s linear" }}
             />
           </svg>
-          <AppIcon appId={appId} name={appName} size={42} />
+          <AppIcon appId={appId} name={appName} size={42} useNative={true} />
         </div>
 
         <span className="tag-soft">{dict.focus.softBadge}</span>

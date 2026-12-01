@@ -297,22 +297,70 @@ export async function saveAppOverrideRemote(mode: ConnectionMode, ov: AppOverrid
   }
 }
 
-export async function saveFocusRuleRemote(mode: ConnectionMode, rule: FocusRule, isNew = false) {
+export async function saveFocusRuleRemote(
+  mode: ConnectionMode,
+  rule: FocusRule,
+  isNew = false
+): Promise<FocusRule> {
   if (mode === "live") {
-    await apiJson(isNew ? "/api/v1/rules/focus" : `/api/v1/rules/focus/${encodeURIComponent(rule.rule_id)}`, {
-      method: isNew ? "POST" : "PATCH",
-      body: JSON.stringify(rule),
-    });
+    const saved = await apiJson<FocusRule>(
+      isNew ? "/api/v1/rules/focus" : `/api/v1/rules/focus/${encodeURIComponent(rule.rule_id)}`,
+      {
+        method: isNew ? "POST" : "PATCH",
+        body: JSON.stringify(rule),
+      }
+    );
+    if (saved) return saved;
+  }
+  return rule;
+}
+
+export async function deleteFocusRuleRemote(mode: ConnectionMode, ruleId: string): Promise<void> {
+  if (mode === "live") {
+    await apiJson(`/api/v1/rules/focus/${encodeURIComponent(ruleId)}`, { method: "DELETE" });
   }
 }
 
-export async function savePrivacyRuleRemote(mode: ConnectionMode, rule: PrivacyRule, isNew = false) {
+export async function savePrivacyRuleRemote(
+  mode: ConnectionMode,
+  rule: PrivacyRule,
+  isNew = false
+): Promise<PrivacyRule> {
   if (mode === "live") {
-    await apiJson(isNew ? "/api/v1/rules/privacy" : `/api/v1/rules/privacy/${encodeURIComponent(rule.rule_id)}`, {
-      method: isNew ? "POST" : "PATCH",
-      body: JSON.stringify(rule),
-    });
+    const saved = await apiJson<PrivacyRule>(
+      isNew ? "/api/v1/rules/privacy" : `/api/v1/rules/privacy/${encodeURIComponent(rule.rule_id)}`,
+      {
+        method: isNew ? "POST" : "PATCH",
+        body: JSON.stringify(rule),
+      }
+    );
+    if (saved) return saved;
   }
+  return rule;
+}
+
+export async function deletePrivacyRuleRemote(mode: ConnectionMode, ruleId: string): Promise<void> {
+  if (mode === "live") {
+    await apiJson(`/api/v1/rules/privacy/${encodeURIComponent(ruleId)}`, { method: "DELETE" });
+  }
+}
+
+export async function refreshLiveEntities(mode: ConnectionMode): Promise<{
+  status: DaemonStatus | null;
+  devices: Device[] | null;
+  overrides: AppOverride[] | null;
+  focusRules: FocusRule[] | null;
+  privacyRules: PrivacyRule[] | null;
+} | null> {
+  if (mode !== "live") return null;
+  const [status, devices, overrides, focusRules, privacyRules] = await Promise.all([
+    apiJson<DaemonStatus>("/api/v1/status"),
+    apiJson<Device[]>("/api/v1/devices"),
+    apiJson<AppOverride[]>("/api/v1/apps/overrides"),
+    apiJson<FocusRule[]>("/api/v1/rules/focus"),
+    apiJson<PrivacyRule[]>("/api/v1/rules/privacy"),
+  ]);
+  return { status, devices, overrides, focusRules, privacyRules };
 }
 
 export async function toggleFocusSessionRemote(

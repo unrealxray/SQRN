@@ -52,6 +52,8 @@ interface SettingsPageProps {
   onToggleTrackingPaused: (paused: boolean) => void;
   onUpdatePrivacyRule: (rule: PrivacyRule) => void;
   onAddPrivacyRule: (rule: PrivacyRule) => void;
+  onDeletePrivacyRule: (ruleId: string) => void;
+  onRefreshLive: () => void;
 }
 
 function PlatformIcon({ platform, size = 16 }: { platform: Platform; size?: number }) {
@@ -96,6 +98,8 @@ export function SettingsPage({
   onToggleTrackingPaused,
   onUpdatePrivacyRule,
   onAddPrivacyRule,
+  onDeletePrivacyRule,
+  onRefreshLive,
 }: SettingsPageProps) {
   const dict = getDict(lang);
   const isLight = theme === "light";
@@ -233,7 +237,10 @@ export function SettingsPage({
           <button
             type="button"
             aria-current={subTab === "categories" ? "page" : undefined}
-            onClick={() => setSubTab("categories")}
+            onClick={() => {
+              setSubTab("categories");
+              onRefreshLive();
+            }}
           >
             <Palette size={16} />
             <span>{dict.settings.tabs.categories}</span>
@@ -651,7 +658,7 @@ export function SettingsPage({
             <section className="ssec">
               <ul className="rules-list" style={{ padding: 0 }}>
                 {privacyRules.map((pr) => (
-                  <li key={pr.rule_id} className={`rule-row ${pr.enabled ? "" : "off"}`} style={{ gridTemplateColumns: "1fr auto auto" }}>
+                  <li key={pr.rule_id} className={`rule-row ${pr.enabled ? "" : "off"}`} style={{ gridTemplateColumns: "1fr auto auto auto" }}>
                     <div className="rule-info">
                       <div className="rule-top">
                         <span className="rule-name">{pr.name}</span>
@@ -686,6 +693,16 @@ export function SettingsPage({
                       aria-checked={pr.enabled}
                       onClick={() => onUpdatePrivacyRule({ ...pr, enabled: !pr.enabled, updated_utc_ms: Date.now() })}
                     />
+
+                    <button
+                      type="button"
+                      className="icon-btn del"
+                      title={dict.focus.deleteRule}
+                      aria-label={dict.focus.deleteRule}
+                      onClick={() => onDeletePrivacyRule(pr.rule_id)}
+                    >
+                      <Trash2 size={15} />
+                    </button>
                   </li>
                 ))}
               </ul>

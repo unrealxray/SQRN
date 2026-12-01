@@ -1,6 +1,7 @@
 pub mod icons;
 pub mod win32;
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -57,6 +58,7 @@ pub enum CollectorEvent {
         app_name: String,
         delay_sec: u32,
         snooze_min: u32,
+        used_today_min: u32,
         reason: String,
         hwnd_raw: isize,
     },
@@ -75,6 +77,7 @@ pub struct WindowsCollector {
     boot_id: String,
     tracker: Mutex<AfkTracker>,
     snoozes: Mutex<SnoozeTracker>,
+    last_nudge_utc: Mutex<HashMap<String, i64>>,
     events_tx: broadcast::Sender<CollectorEvent>,
     current_app: Mutex<Option<(String, String)>>,
 }
@@ -101,6 +104,7 @@ impl WindowsCollector {
             store,
             tracker: Mutex::new(AfkTracker::new(config.afk_config.clone())),
             snoozes: Mutex::new(SnoozeTracker::new()),
+            last_nudge_utc: Mutex::new(HashMap::new()),
             boot_id: new_uuid_v4(),
             config,
             events_tx,
@@ -115,6 +119,15 @@ impl WindowsCollector {
     pub fn grant_soft_nudge_snooze(&self, rule_id: &str, snooze_min: u32) {
         if let Ok(mut s) = self.snoozes.lock() {
             s.grant_snooze(rule_id, now_utc_ms(), snooze_min);
+        }
+        if let Ok(mut sent) = self.last_nudge_utc.lock() {
+            sent.remove(rule_id);
+        }
+    }
+
+    pub fn clear_nudge_cooldowns(&self) {
+        if let Ok(mut sent) = self.last_nudge_utc.lock() {
+            sent.clear();
         }
     }
 
@@ -151,16 +164,15 @@ impl WindowsCollector {
             let app_id = normalize_app_id(&fg.exe_name);
             let app_name = friendly_app_name(&fg.exe_name, &app_id);
 
-            // Best-effort extract & cache official native .exe icon
-            if let Some(exe_path) = &fg.exe_path {
-                if let Some(cached) =
-                    icons::extract_and_cache_icon(exe_path, &app_id, &self.config.icon_cache_dir)
-                {
-                    let _ = self
-                        .store
-                        .set_app_icon_path(&app_id, &cached.to_string_lossy());
-                }
-            }
+            // Best-effort extract & cache official native .exe icon and always register app + display_name
+            let cached_icon = fg.exe_path.as_ref().and_then(|exe_path| {
+                icons::extract_and_cache_icon(exe_path, &app_id, &self.config.icon_cache_dir)
+            });
+            let _ = self.store.register_observed_app(
+                &app_id,
+                &app_name,
+                cached_icon.as_deref().and_then(|p| p.to_str()),
+            );
 
             let mirror = is_mirror_app(&app_id, &app_name);
             let fg_app = ForegroundApp {
@@ -199,19 +211,31 @@ impl WindowsCollector {
             }
             drop(cur);
 
-            // Evaluate local user-space blocking rules (Soft Nudge / Hard Block only)
-            self.evaluate_and_enforce(&app_id, &app_name, fg.hwnd_raw, now_utc)?;
+            // Evaluate local user-space blocking rules (never self-block SQRN itself)
+            if fg.pid != std::process::id() && app_id != "sqrn-desktop" {
+                self.evaluate_and_enforce(&app_id, &app_name, fg.hwnd_raw, now_mono, now_utc)?;
+            }
         }
 
         let audio_peak = win32::max_active_audio_peak();
-        let closed_tick = self.tracker.lock().unwrap().handle_signal(AfkSignal::Tick {
-            now_mono_ms: now_mono,
-            now_utc_ms: now_utc,
-            last_input_mono_ms: last_input_mono,
-            audio_peak,
-            fullscreen_media: false,
-        });
+        let (closed_tick, checkpoint) = {
+            let mut tr = self.tracker.lock().unwrap();
+            let ct = tr.handle_signal(AfkSignal::Tick {
+                now_mono_ms: now_mono,
+                now_utc_ms: now_utc,
+                last_input_mono_ms: last_input_mono,
+                audio_peak,
+                fullscreen_media: false,
+            });
+            // Periodically checkpoint actively used segment (every 10s when user is active)
+            // so real-time UI & DailyLimit rules stay fresh even without window switching.
+            let cp = tr.checkpoint_active(now_mono, now_utc, last_input_mono, 10_000);
+            (ct, cp)
+        };
         self.persist_closed_segments(closed_tick)?;
+        if let Some(cp_seg) = checkpoint {
+            self.persist_closed_segments(vec![cp_seg])?;
+        }
         Ok(())
     }
 
@@ -220,6 +244,7 @@ impl WindowsCollector {
         app_id: &str,
         app_name: &str,
         hwnd_raw: isize,
+        now_mono: i64,
         now_utc: i64,
     ) -> anyhow::Result<()> {
         let rules = self.store.list_focus_rules(false)?;
@@ -233,6 +258,15 @@ impl WindowsCollector {
             .unwrap_or_else(|| suggest_category(app_id, app_name).to_string());
 
         let today = Local::now().format("%Y-%m-%d").to_string();
+        let in_flight_ms = self
+            .tracker
+            .lock()
+            .unwrap()
+            .open_elapsed_ms(now_mono)
+            .filter(|(open_id, _)| *open_id == app_id)
+            .map(|(_, ms)| ms)
+            .unwrap_or(0);
+
         let (app_ms, cat_ms) = match self.store.get_day_stats(
             &today,
             &self.config.iana_tz,
@@ -245,16 +279,18 @@ impl WindowsCollector {
                     .iter()
                     .find(|a| a.app_id == app_id)
                     .map(|a| a.duration_ms)
-                    .unwrap_or(0);
+                    .unwrap_or(0)
+                    + in_flight_ms;
                 let cm = stats
                     .donut_slices
                     .iter()
                     .find(|s| s.id == cat_id)
                     .map(|s| s.duration_ms)
-                    .unwrap_or(0);
+                    .unwrap_or(0)
+                    + in_flight_ms;
                 (am, cm)
             }
-            Err(_) => (0, 0),
+            Err(_) => (in_flight_ms, in_flight_ms),
         };
 
         let active_sess = self.store.active_focus_session()?;
@@ -281,17 +317,26 @@ impl WindowsCollector {
                 snooze_min,
                 reason,
             } => {
-                debug!("Soft Nudge triggered for {app_name} by rule {rule_name}");
-                let _ = self.events_tx.send(CollectorEvent::SoftNudgeTriggered {
-                    rule_id,
-                    rule_name,
-                    app_id: app_id.to_string(),
-                    app_name: app_name.to_string(),
-                    delay_sec,
-                    snooze_min,
-                    reason,
-                    hwnd_raw,
-                });
+                // Cooldown prevents re-emitting and resetting the 10s countdown every 1s tick
+                let mut sent_map = self.last_nudge_utc.lock().unwrap();
+                let recently_sent = sent_map
+                    .get(&rule_id)
+                    .is_some_and(|&ts| now_utc - ts < 12_000);
+                if !recently_sent {
+                    sent_map.insert(rule_id.clone(), now_utc);
+                    debug!("Soft Nudge triggered for {app_name} by rule {rule_name}");
+                    let _ = self.events_tx.send(CollectorEvent::SoftNudgeTriggered {
+                        rule_id,
+                        rule_name,
+                        app_id: app_id.to_string(),
+                        app_name: app_name.to_string(),
+                        delay_sec,
+                        snooze_min,
+                        used_today_min: (app_ms / 60_000).max(0) as u32,
+                        reason,
+                        hwnd_raw,
+                    });
+                }
             }
             RuleDecision::HardBlock {
                 rule_id,

@@ -126,6 +126,56 @@ impl AfkTracker {
         self.open.as_ref().map(|o| &o.app)
     }
 
+    /// Returns `(app_id, elapsed_ms)` of the currently open in-flight active segment.
+    pub fn open_elapsed_ms(&self, now_mono_ms: MonotonicMs) -> Option<(&str, i64)> {
+        let open = self.open.as_ref()?;
+        if !matches!(self.state, AfkState::Active | AfkState::PassiveMedia) {
+            return None;
+        }
+        let elapsed = (now_mono_ms - open.start_mono_ms).max(0);
+        Some((open.app.app_id.as_str(), elapsed))
+    }
+
+    /// Safely checkpoints an actively used open segment without harming AFK retroactive trim.
+    /// Only flushes when recent user input confirms the user is genuinely active (`idle < 5s`).
+    pub fn checkpoint_active(
+        &mut self,
+        now_mono_ms: MonotonicMs,
+        now_utc_ms: UtcMs,
+        last_input_mono_ms: MonotonicMs,
+        min_elapsed_ms: i64,
+    ) -> Option<ClosedAfkSegment> {
+        if self.state != AfkState::Active {
+            return None;
+        }
+        let idle_ms = (now_mono_ms - last_input_mono_ms).max(0);
+        if idle_ms >= 5_000 {
+            return None;
+        }
+        let open = self.open.as_mut()?;
+        let elapsed = now_mono_ms - open.start_mono_ms;
+        if elapsed < min_elapsed_ms.max(self.config.min_segment_duration_ms) {
+            return None;
+        }
+        let seg = ClosedAfkSegment {
+            start_mono_ms: open.start_mono_ms,
+            end_mono_ms: now_mono_ms,
+            duration_ms: elapsed,
+            raw_start_utc_ms: open.raw_start_utc_ms,
+            raw_end_utc_ms: open.raw_start_utc_ms + elapsed,
+            activity_state: open.state,
+            app_id: open.app.app_id.clone(),
+            app_name: open.app.app_name.clone(),
+            window_title: open.app.window_title.clone(),
+            is_mirror_hint: open.app.is_mirror_hint,
+            passive_elapsed_ms: 0,
+            retroactively_trimmed: false,
+        };
+        open.start_mono_ms = now_mono_ms;
+        open.raw_start_utc_ms = now_utc_ms;
+        Some(seg)
+    }
+
     pub fn handle_signal(&mut self, signal: AfkSignal) -> Vec<ClosedAfkSegment> {
         match signal {
             AfkSignal::ForegroundChanged {

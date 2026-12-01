@@ -54,10 +54,20 @@ export function TrayPopover({
   const [dayStats, setDayStats] = useState<DayStats | null>(null);
 
   useEffect(() => {
-    const now = new Date();
-    const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-    const visibleIds = devices.filter((d) => d.visible_in_stats).map((d) => d.device_id);
-    fetchDayStats(mode, todayIso, visibleIds, "category", categories, overrides, isLight).then(setDayStats);
+    const load = () => {
+      const now = new Date();
+      const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+      const visibleIds = devices.filter((d) => d.visible_in_stats).map((d) => d.device_id);
+      fetchDayStats(mode, todayIso, visibleIds, "category", categories, overrides, isLight).then(setDayStats);
+    };
+    load();
+    if (mode !== "live") return;
+    const id = setInterval(load, 5_000);
+    window.addEventListener("focus", load);
+    return () => {
+      clearInterval(id);
+      window.removeEventListener("focus", load);
+    };
   }, [mode, devices, categories, overrides, isLight]);
 
   const top3 = dayStats?.apps.slice(0, 3) ?? [];

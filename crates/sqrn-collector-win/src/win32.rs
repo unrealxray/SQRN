@@ -37,8 +37,8 @@ mod imp {
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetForegroundWindow, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId,
-        PostMessageW, ShowWindow, SW_MINIMIZE, WM_CLOSE,
+        GetAncestor, GetForegroundWindow, GetWindowTextLengthW, GetWindowTextW,
+        GetWindowThreadProcessId, PostMessageW, ShowWindow, GA_ROOT, SW_MINIMIZE, WM_CLOSE,
     };
 
     pub fn monotonic_ms() -> i64 {
@@ -182,15 +182,26 @@ mod imp {
         }
     }
 
-    /// Strictly user-space Hard Block: minimize immediately and request graceful window close (`WM_CLOSE`).
+    /// Strictly user-space Hard Block: resolve top-level root window, minimize immediately,
+    /// and request graceful window close (`WM_CLOSE`). Never targets SQRN's own process.
     pub fn enforce_hard_block_window(hwnd_raw: isize) -> bool {
         if hwnd_raw == 0 {
             return false;
         }
         unsafe {
-            let hwnd = HWND(hwnd_raw as *mut core::ffi::c_void);
-            let _ = ShowWindow(hwnd, SW_MINIMIZE);
-            PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0)).is_ok()
+            let raw = HWND(hwnd_raw as *mut core::ffi::c_void);
+            let root = GetAncestor(raw, GA_ROOT);
+            let target = if !root.0.is_null() { root } else { raw };
+
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(target, Some(&mut pid));
+            if pid == 0 || pid == std::process::id() {
+                return false;
+            }
+
+            let _ = ShowWindow(target, SW_MINIMIZE);
+            let posted = PostMessageW(target, WM_CLOSE, WPARAM(0), LPARAM(0)).is_ok();
+            posted || ShowWindow(target, SW_MINIMIZE).as_bool()
         }
     }
 }

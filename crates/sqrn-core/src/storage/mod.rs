@@ -245,19 +245,51 @@ impl SqrnStore {
 
     pub fn list_app_overrides(&self) -> Result<Vec<AppOverride>, SqrnError> {
         let conn = self.lock()?;
+        // Merge explicit/cached app_overrides with any apps observed in activity_segments
+        // and backfill missing display_name from the most recent observed segment name.
         let mut stmt = conn.prepare(
-            "SELECT app_id, category_id, custom_color, display_name, icon_cache_path,
-                    is_manual, version, updated_utc_ms
-             FROM app_overrides ORDER BY app_id ASC",
+            "WITH latest_names AS (
+                SELECT app_id, app_name, MAX(end_utc_ms) AS last_seen
+                FROM activity_segments
+                WHERE privacy_mode != 'masked' AND app_id != 'sqrn.private'
+                GROUP BY app_id
+             )
+             SELECT o.app_id, o.category_id, o.custom_color,
+                    COALESCE(NULLIF(o.display_name, ''), ln.app_name) AS resolved_name,
+                    o.icon_cache_path, o.is_manual, o.version, o.updated_utc_ms
+             FROM app_overrides o
+             LEFT JOIN latest_names ln ON ln.app_id = o.app_id
+             UNION ALL
+             SELECT ln.app_id,
+                    'uncategorized' AS category_id,
+                    NULL AS custom_color,
+                    ln.app_name AS resolved_name,
+                    NULL AS icon_cache_path,
+                    0 AS is_manual,
+                    1 AS version,
+                    ln.last_seen AS updated_utc_ms
+             FROM latest_names ln
+             WHERE NOT EXISTS (SELECT 1 FROM app_overrides o WHERE o.app_id = ln.app_id)",
         )?;
         let rows = stmt.query_map([], |row| {
+            let app_id: String = row.get(0)?;
+            let mut category_id: String = row.get(1)?;
+            let display_name: Option<String> = row.get(3)?;
+            let is_manual = row.get::<_, i64>(5)? != 0;
+            if !is_manual && category_id == CAT_UNCATEGORIZED {
+                let hint = display_name.as_deref().unwrap_or(&app_id);
+                let suggested = suggest_category(&app_id, hint);
+                if suggested != CAT_UNCATEGORIZED {
+                    category_id = suggested.to_string();
+                }
+            }
             Ok(AppOverride {
-                app_id: row.get(0)?,
-                category_id: row.get(1)?,
+                app_id,
+                category_id,
                 custom_color: row.get(2)?,
-                display_name: row.get(3)?,
+                display_name,
                 icon_cache_path: row.get(4)?,
-                is_manual: row.get::<_, i64>(5)? != 0,
+                is_manual,
                 version: row.get(6)?,
                 updated_utc_ms: row.get(7)?,
             })
@@ -266,6 +298,11 @@ impl SqrnStore {
         for r in rows {
             out.push(r?);
         }
+        out.sort_by(|a, b| {
+            let na = a.display_name.as_deref().unwrap_or(&a.app_id).to_lowercase();
+            let nb = b.display_name.as_deref().unwrap_or(&b.app_id).to_lowercase();
+            na.cmp(&nb)
+        });
         Ok(out)
     }
 
@@ -339,18 +376,33 @@ impl SqrnStore {
     }
 
     pub fn set_app_icon_path(&self, app_id: &str, icon_cache_path: &str) -> Result<(), SqrnError> {
+        self.register_observed_app(app_id, app_id, Some(icon_cache_path))
+    }
+
+    /// Registers an observed app immediately with its friendly display name and optional cached icon,
+    /// without overwriting any user-chosen category or custom color.
+    pub fn register_observed_app(
+        &self,
+        app_id: &str,
+        display_name: &str,
+        icon_cache_path: Option<&str>,
+    ) -> Result<(), SqrnError> {
         let conn = self.lock()?;
+        let nice_name = (!display_name.is_empty() && display_name != app_id).then_some(display_name);
         let updated = conn.execute(
-            "UPDATE app_overrides SET icon_cache_path = ?2 WHERE app_id = ?1",
-            params![app_id, icon_cache_path],
+            "UPDATE app_overrides
+             SET icon_cache_path = COALESCE(?2, icon_cache_path),
+                 display_name = COALESCE(NULLIF(display_name, ''), ?3)
+             WHERE app_id = ?1",
+            params![app_id, icon_cache_path, nice_name],
         )?;
         if updated == 0 {
-            let cat = suggest_category(app_id, app_id);
+            let cat = suggest_category(app_id, display_name);
             conn.execute(
                 "INSERT INTO app_overrides
                  (app_id, category_id, custom_color, display_name, icon_cache_path, is_manual, version, updated_utc_ms)
-                 VALUES (?1, ?2, NULL, NULL, ?3, 0, 1, ?4)",
-                params![app_id, cat, icon_cache_path, now_utc_ms()],
+                 VALUES (?1, ?2, NULL, ?3, ?4, 0, 1, ?5)",
+                params![app_id, cat, nice_name.or(Some(display_name)), icon_cache_path, now_utc_ms()],
             )?;
         }
         Ok(())

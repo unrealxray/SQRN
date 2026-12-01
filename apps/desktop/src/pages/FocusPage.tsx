@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Clock, Lock, Play, Plus, ShieldCheck, Square, X } from "lucide-react";
+import { Clock, Lock, Play, Plus, ShieldCheck, Square, Trash2, X } from "lucide-react";
 import { AppIcon, CategoryBadge } from "../components/AppIcons";
 import { getDict } from "../i18n/translations";
 import type {
@@ -25,8 +25,12 @@ interface FocusPageProps {
   activeSession: FocusSession | null;
   onUpdateRule: (rule: FocusRule) => void;
   onAddRule: (rule: FocusRule) => void;
-  onToggleFocusSession: (active: boolean) => void;
+  onDeleteRule: (ruleId: string) => void;
+  onToggleFocusSession: (active: boolean, durationMin?: number) => void;
+  onRefreshLive: () => void;
 }
+
+const SESSION_PRESETS = [25, 45, 60, 90];
 
 function fmtMinOfDay(min: number): string {
   const m = ((min % 1440) + 1440) % 1440;
@@ -38,9 +42,9 @@ function fmtMinOfDay(min: number): string {
 function describeCondition(cond: FocusCondition, lang: Language, usedMin?: number): string {
   const dict = getDict(lang);
   if (cond.type === "daily_limit") {
-    const base = `${dict.focus.dailyLimit} · ${cond.max_minutes}${lang === "ru" ? "м" : "m"}`;
+    const unit = lang === "ru" ? "м" : "m";
+    const base = `${dict.focus.dailyLimit} · ${cond.max_minutes}${unit}`;
     if (usedMin !== undefined) {
-      const unit = lang === "ru" ? "м" : "m";
       return `${base} · ${usedMin}${unit} / ${cond.max_minutes}${unit}`;
     }
     return base;
@@ -48,7 +52,11 @@ function describeCondition(cond: FocusCondition, lang: Language, usedMin?: numbe
   if (cond.type === "schedule") {
     const w = cond.windows[0];
     if (!w) return dict.focus.schedule;
-    return `${dict.focus.schedule} · ${fmtMinOfDay(w.start_min)}–${fmtMinOfDay(w.end_min)}`;
+    const daysSuffix =
+      w.days_of_week.length === 0 || w.days_of_week.length === 7
+        ? dict.focus.everyDay
+        : dict.focus.weekdaysOnly;
+    return `${dict.focus.schedule} · ${fmtMinOfDay(w.start_min)}–${fmtMinOfDay(w.end_min)} · ${daysSuffix}`;
   }
   return dict.focus.focusOnly;
 }
@@ -63,69 +71,89 @@ export function FocusPage({
   activeSession,
   onUpdateRule,
   onAddRule,
+  onDeleteRule,
   onToggleFocusSession,
+  onRefreshLive,
 }: FocusPageProps) {
   const dict = getDict(lang);
   const isLight = theme === "light";
 
-  // Live focus session countdown
+  const [sessionDurationMin, setSessionDurationMin] = useState<number>(45);
   const [nowMs, setNowMs] = useState(() => Date.now());
+
+  // Sync nowMs immediately whenever activeSession starts/changes so countdown never jumps to 45:01
   useEffect(() => {
+    setNowMs(Date.now());
     if (!activeSession?.active) return;
-    const id = setInterval(() => setNowMs(Date.now()), 1000);
+    const id = setInterval(() => setNowMs(Date.now()), 500);
     return () => clearInterval(id);
   }, [activeSession]);
 
   const remainingText = (() => {
     if (!activeSession?.active || !activeSession.planned_end_utc_ms) return null;
-    const sec = Math.max(0, Math.floor((activeSession.planned_end_utc_ms - nowMs) / 1000));
+    const effectiveNow = Math.max(nowMs, activeSession.started_utc_ms);
+    const totalPlannedSec = Math.max(
+      0,
+      Math.round((activeSession.planned_end_utc_ms - activeSession.started_utc_ms) / 1000)
+    );
+    const rawSec = Math.max(0, Math.ceil((activeSession.planned_end_utc_ms - effectiveNow) / 1000));
+    const sec = Math.min(totalPlannedSec, rawSec);
     const mm = String(Math.floor(sec / 60)).padStart(2, "0");
     const ss = String(sec % 60).padStart(2, "0");
     return `${mm}:${ss}`;
   })();
 
-  // Interactive Soft Nudge preview countdown
-  const [previewCountdown, setPreviewCountdown] = useState<number | null>(null);
-  const [previewSnoozed, setPreviewSnoozed] = useState(false);
-
-  useEffect(() => {
-    if (previewCountdown === null || previewCountdown <= 0) return;
-    const t = setTimeout(() => setPreviewCountdown((c) => (c !== null ? c - 1 : null)), 1000);
-    return () => clearTimeout(t);
-  }, [previewCountdown]);
-
   // Add Rule Modal state
   const [modalOpen, setModalOpen] = useState(false);
   const [targetKind, setTargetKind] = useState<FocusTargetKind>("app");
-  const [selectedTarget, setSelectedTarget] = useState<string>("google.youtube");
+  const [selectedTarget, setSelectedTarget] = useState<string>("");
   const [condKind, setCondKind] = useState<"daily_limit" | "schedule" | "focus_session_only">("daily_limit");
   const [limitMinutes, setLimitMinutes] = useState<number>(30);
   const [schedStart, setSchedStart] = useState<string>("09:00");
   const [schedEnd, setSchedEnd] = useState<string>("13:00");
+  const [schedDaysMode, setSchedDaysMode] = useState<"everyday" | "weekdays">("everyday");
   const [enforcement, setEnforcement] = useState<EnforcementMode>("soft_nudge");
 
   const catMap = new Map(categories.map((c) => [c.category_id, c]));
+  const ovMap = new Map(overrides.map((o) => [o.app_id, o]));
 
   const openModal = () => {
+    onRefreshLive();
     setTargetKind("app");
-    setSelectedTarget(overrides[0]?.app_id ?? "google.youtube");
+    setSelectedTarget(overrides[0]?.app_id ?? "");
     setCondKind("daily_limit");
     setLimitMinutes(30);
+    setSchedDaysMode("everyday");
     setEnforcement("soft_nudge");
     setModalOpen(true);
   };
 
+  // Auto-select first app if modal opened while overrides just refreshed
+  useEffect(() => {
+    if (modalOpen && targetKind === "app" && !selectedTarget && overrides.length > 0) {
+      setSelectedTarget(overrides[0].app_id);
+    }
+  }, [modalOpen, targetKind, selectedTarget, overrides]);
+
   const handleSaveRule = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!selectedTarget) return;
+
     let condition: FocusCondition;
     if (condKind === "daily_limit") {
-      condition = { type: "daily_limit", max_minutes: Math.max(5, limitMinutes) };
+      condition = { type: "daily_limit", max_minutes: Math.max(1, limitMinutes) };
     } else if (condKind === "schedule") {
       const [sh, sm] = schedStart.split(":").map(Number);
       const [eh, em] = schedEnd.split(":").map(Number);
       condition = {
         type: "schedule",
-        windows: [{ start_min: (sh || 9) * 60 + (sm || 0), end_min: (eh || 13) * 60 + (em || 0), days_of_week: [1, 2, 3, 4, 5] }],
+        windows: [
+          {
+            start_min: (Number.isFinite(sh) ? sh : 9) * 60 + (Number.isFinite(sm) ? sm : 0),
+            end_min: (Number.isFinite(eh) ? eh : 13) * 60 + (Number.isFinite(em) ? em : 0),
+            days_of_week: schedDaysMode === "everyday" ? [] : [1, 2, 3, 4, 5],
+          },
+        ],
       };
     } else {
       condition = { type: "focus_session_only", profile: null };
@@ -133,8 +161,8 @@ export function FocusPage({
 
     const displayName =
       targetKind === "app"
-        ? overrides.find((o) => o.app_id === selectedTarget)?.display_name ?? selectedTarget
-        : catMap.get(selectedTarget)?.name ?? selectedTarget;
+        ? ovMap.get(selectedTarget)?.display_name || selectedTarget
+        : catMap.get(selectedTarget)?.name || selectedTarget;
 
     const newRule: FocusRule = {
       rule_id: `fr-${Date.now()}`,
@@ -173,9 +201,15 @@ export function FocusPage({
               {remainingText && <span className="num">· {remainingText}</span>}
             </button>
           ) : (
-            <button type="button" className="btn primary" onClick={() => onToggleFocusSession(true)}>
+            <button
+              type="button"
+              className="btn primary"
+              onClick={() => onToggleFocusSession(true, sessionDurationMin)}
+            >
               <Play size={14} />
-              <span>{dict.focus.startFocus}</span>
+              <span>
+                {lang === "ru" ? `Фокус ${sessionDurationMin}м` : `Start ${sessionDurationMin}m Focus`}
+              </span>
             </button>
           )}
           <button type="button" className="btn" onClick={openModal}>
@@ -196,81 +230,111 @@ export function FocusPage({
             </span>
           </div>
 
-          <ul className="rules-list">
-            {rules.map((rule) => {
-              const targetId = rule.target_apps[0] ?? "";
-              const cat = rule.target_kind === "category" ? catMap.get(targetId) : undefined;
-              const catCol = cat ? (isLight ? cat.color_light : cat.color_dark) : "var(--brand)";
-              const reached =
-                rule.condition.type === "daily_limit" &&
-                rule.used_today_min !== undefined &&
-                rule.used_today_min >= rule.condition.max_minutes;
+          {rules.length === 0 ? (
+            <div style={{ padding: "40px 24px", textAlign: "center", display: "grid", gap: 6, justifyItems: "center" }}>
+              <ShieldCheck size={28} style={{ color: "var(--ink-3)", opacity: 0.7 }} />
+              <div style={{ fontWeight: 600 }}>{dict.focus.noRulesYet}</div>
+              <p className="muted" style={{ margin: 0, maxWidth: 380, fontSize: 13 }}>
+                {dict.focus.noRulesHint}
+              </p>
+            </div>
+          ) : (
+            <ul className="rules-list">
+              {rules.map((rule) => {
+                const targetId = rule.target_apps[0] ?? "";
+                const cat = rule.target_kind === "category" ? catMap.get(targetId) : undefined;
+                const catCol = cat ? (isLight ? cat.color_light : cat.color_dark) : "var(--brand)";
+                const resolvedTitle =
+                  rule.target_kind === "app"
+                    ? ovMap.get(targetId)?.display_name || rule.name
+                    : cat?.name || rule.name;
+                const reached =
+                  rule.condition.type === "daily_limit" &&
+                  rule.used_today_min !== undefined &&
+                  rule.used_today_min >= rule.condition.max_minutes;
 
-              return (
-                <li key={rule.rule_id} className={`rule-row ${rule.enabled ? "" : "off"}`}>
-                  {rule.target_kind === "app" ? (
-                    <AppIcon
-                      appId={targetId}
-                      name={rule.name}
-                      size={38}
-                      useNative={mode === "live"}
-                    />
-                  ) : (
-                    <CategoryBadge
-                      iconKey={cat?.icon_key ?? "cat_none"}
-                      color={catCol}
-                      size={38}
-                    />
-                  )}
+                return (
+                  <li key={rule.rule_id} className={`rule-row ${rule.enabled ? "" : "off"}`}>
+                    {rule.target_kind === "app" ? (
+                      <AppIcon
+                        appId={targetId}
+                        name={resolvedTitle}
+                        size={38}
+                        useNative={mode === "live"}
+                      />
+                    ) : (
+                      <CategoryBadge
+                        iconKey={cat?.icon_key ?? "cat_none"}
+                        color={catCol}
+                        size={38}
+                      />
+                    )}
 
-                  <div className="rule-info">
-                    <div className="rule-top">
-                      <span className="rule-name">{rule.name}</span>
-                      <span className="rule-badge">
-                        {rule.target_kind === "app" ? dict.focus.app : dict.focus.category}
-                      </span>
+                    <div className="rule-info">
+                      <div className="rule-top">
+                        <span className="rule-name">{resolvedTitle}</span>
+                        <span className="rule-badge">
+                          {rule.target_kind === "app" ? dict.focus.app : dict.focus.category}
+                        </span>
+                      </div>
+                      <div className="rule-meta num">
+                        <span style={reached && rule.enabled ? { color: "var(--warn)" } : undefined}>
+                          {describeCondition(rule.condition, lang, rule.used_today_min)}
+                        </span>
+                      </div>
                     </div>
-                    <div className="rule-meta num">
-                      <span style={reached && rule.enabled ? { color: "var(--warn)" } : undefined}>
-                        {describeCondition(rule.condition, lang, rule.used_today_min)}
-                      </span>
-                    </div>
-                  </div>
 
-                  {/* Strictly 2 User-Space Enforcement Modes */}
-                  <div className="mode-pill" role="group" aria-label={dict.focus.enforcement}>
+                    {/* Strictly 2 User-Space Enforcement Modes */}
+                    <div className="mode-pill" role="group" aria-label={dict.focus.enforcement}>
+                      <button
+                        type="button"
+                        data-mode="soft"
+                        aria-pressed={rule.enforcement === "soft_nudge"}
+                        onClick={() =>
+                          onUpdateRule({ ...rule, enforcement: "soft_nudge", updated_utc_ms: Date.now() })
+                        }
+                      >
+                        <Clock size={12} />
+                        <span>{dict.focus.softNudge}</span>
+                      </button>
+                      <button
+                        type="button"
+                        data-mode="hard"
+                        aria-pressed={rule.enforcement === "hard_block"}
+                        onClick={() =>
+                          onUpdateRule({ ...rule, enforcement: "hard_block", updated_utc_ms: Date.now() })
+                        }
+                      >
+                        <Lock size={12} />
+                        <span>{dict.focus.hardBlock}</span>
+                      </button>
+                    </div>
+
                     <button
                       type="button"
-                      data-mode="soft"
-                      aria-pressed={rule.enforcement === "soft_nudge"}
-                      onClick={() => onUpdateRule({ ...rule, enforcement: "soft_nudge", updated_utc_ms: Date.now() })}
-                    >
-                      <Clock size={12} />
-                      <span>{dict.focus.softNudge}</span>
-                    </button>
+                      role="switch"
+                      className="switch"
+                      aria-checked={rule.enabled}
+                      aria-label={resolvedTitle}
+                      onClick={() =>
+                        onUpdateRule({ ...rule, enabled: !rule.enabled, updated_utc_ms: Date.now() })
+                      }
+                    />
+
                     <button
                       type="button"
-                      data-mode="hard"
-                      aria-pressed={rule.enforcement === "hard_block"}
-                      onClick={() => onUpdateRule({ ...rule, enforcement: "hard_block", updated_utc_ms: Date.now() })}
+                      className="icon-btn del"
+                      title={dict.focus.deleteRule}
+                      aria-label={dict.focus.deleteRule}
+                      onClick={() => onDeleteRule(rule.rule_id)}
                     >
-                      <Lock size={12} />
-                      <span>{dict.focus.hardBlock}</span>
+                      <Trash2 size={15} />
                     </button>
-                  </div>
-
-                  <button
-                    type="button"
-                    role="switch"
-                    className="switch"
-                    aria-checked={rule.enabled}
-                    aria-label={rule.name}
-                    onClick={() => onUpdateRule({ ...rule, enabled: !rule.enabled, updated_utc_ms: Date.now() })}
-                  />
-                </li>
-              );
-            })}
-          </ul>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
 
           <div className="panel-foot">
             <ShieldCheck size={16} style={{ color: "var(--ok)", flexShrink: 0 }} />
@@ -278,90 +342,114 @@ export function FocusPage({
           </div>
         </section>
 
-        {/* Right: Live Mode Previews */}
-        <div className="previews">
-          <section className="panel pv">
-            <div className="pv-h">
-              <h2>{dict.focus.softNudge}</h2>
-              <span className="tag-soft">{dict.focus.softBadge}</span>
+        {/* Right: Real Focus Session Timer & Mode Guide */}
+        <aside style={{ display: "grid", gap: 16 }}>
+          <section className="panel" style={{ padding: "18px 20px 20px", display: "grid", gap: 14 }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+              <h2 style={{ margin: 0, fontSize: 14, fontWeight: 600 }}>{dict.focus.sessionTitle}</h2>
+              {activeSession?.active && <span className="tag-ok">{dict.focus.focusActive}</span>}
             </div>
-            <div className="scrim">
-              <AppIcon appId="google.youtube" name="YouTube" size={40} useNative={false} />
-              <h3>{dict.focus.softPreviewTitle}</h3>
-              <p>{dict.focus.softPreviewBody}</p>
-              {previewSnoozed ? (
-                <span className="tag-ok">{dict.focus.snoozedToast}</span>
-              ) : (
-                <div className="scrim-btns">
-                  <button
-                    type="button"
-                    className="btn primary"
-                    onClick={() => {
-                      setPreviewCountdown(null);
-                      setPreviewSnoozed(false);
-                    }}
-                  >
-                    {dict.focus.closeApp}
-                  </button>
-                  {previewCountdown === null ? (
+
+            <div
+              style={{
+                padding: "20px 16px",
+                borderRadius: 12,
+                background: "var(--surface-2)",
+                border: "1px solid var(--line)",
+                display: "grid",
+                justifyItems: "center",
+                textAlign: "center",
+                gap: 12,
+              }}
+            >
+              <div
+                className="num"
+                style={{
+                  fontFamily: "var(--font-display)",
+                  fontSize: 42,
+                  fontWeight: 650,
+                  letterSpacing: "-0.02em",
+                  lineHeight: 1,
+                }}
+              >
+                {activeSession?.active && remainingText
+                  ? remainingText
+                  : `${String(sessionDurationMin).padStart(2, "0")}:00`}
+              </div>
+
+              <p className="muted" style={{ margin: 0, fontSize: 12.5 }}>
+                {activeSession?.active ? dict.focus.sessionRunning : dict.focus.sessionIdle}
+              </p>
+
+              {!activeSession?.active && (
+                <div className="mini-seg" role="group">
+                  {SESSION_PRESETS.map((m) => (
                     <button
+                      key={m}
                       type="button"
-                      className="btn"
-                      onClick={() => {
-                        setPreviewSnoozed(false);
-                        setPreviewCountdown(10);
-                      }}
+                      aria-pressed={sessionDurationMin === m}
+                      onClick={() => setSessionDurationMin(m)}
                     >
-                      {dict.focus.testCountdown}
+                      {m}
+                      {lang === "ru" ? "м" : "m"}
                     </button>
-                  ) : (
-                    <button
-                      type="button"
-                      className="btn"
-                      disabled={previewCountdown > 0}
-                      onClick={() => {
-                        setPreviewCountdown(null);
-                        setPreviewSnoozed(true);
-                      }}
-                    >
-                      {previewCountdown > 0 ? `${dict.focus.allow10m} (${previewCountdown}s)` : dict.focus.allow10m}
-                    </button>
-                  )}
+                  ))}
                 </div>
+              )}
+
+              {activeSession?.active ? (
+                <button
+                  type="button"
+                  className="btn danger"
+                  style={{ width: "100%", justifyContent: "center" }}
+                  onClick={() => onToggleFocusSession(false)}
+                >
+                  <Square size={14} />
+                  <span>{dict.focus.stopFocus}</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn primary"
+                  style={{ width: "100%", justifyContent: "center" }}
+                  onClick={() => onToggleFocusSession(true, sessionDurationMin)}
+                >
+                  <Play size={14} />
+                  <span>
+                    {lang === "ru" ? `Запустить на ${sessionDurationMin} мин` : `Start ${sessionDurationMin}m Focus`}
+                  </span>
+                </button>
               )}
             </div>
           </section>
 
-          <section className="panel pv">
-            <div className="pv-h">
-              <h2>{dict.focus.hardFull}</h2>
-              <span className="tag-hard">{dict.focus.hardBadge}</span>
-            </div>
-            <div className="scrim">
-              <AppIcon appId="valve.steam" name="Steam" size={40} useNative={false} />
-              <h3>{dict.focus.hardPreviewTitle}</h3>
-              <p>{dict.focus.hardPreviewBody}</p>
-              <div className="scrim-btns">
-                <button type="button" className="btn primary" disabled>
-                  {dict.focus.backToWork}
-                </button>
+          <section className="panel" style={{ padding: "16px 20px 18px", display: "grid", gap: 12 }}>
+            <h2 style={{ margin: 0, fontSize: 14, fontWeight: 600 }}>{dict.focus.howModesWork}</h2>
+            <div style={{ display: "grid", gap: 10 }}>
+              <div style={{ display: "grid", gap: 3 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, fontWeight: 600, color: "var(--warn)" }}>
+                  <Clock size={14} />
+                  <span>{dict.focus.softNudge}</span>
+                </div>
+                <span className="muted" style={{ fontSize: 12.5 }}>{dict.focus.softDesc}</span>
               </div>
-              <span className="faint" style={{ fontSize: 11.5 }}>
-                {dict.focus.hardPreviewNote}
-              </span>
+              <div style={{ height: 1, background: "var(--line)" }} />
+              <div style={{ display: "grid", gap: 3 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, fontWeight: 600, color: "var(--danger)" }}>
+                  <Lock size={14} />
+                  <span>{dict.focus.hardFull}</span>
+                </div>
+                <span className="muted" style={{ fontSize: 12.5 }}>{dict.focus.hardDesc}</span>
+              </div>
             </div>
           </section>
-        </div>
+        </aside>
       </div>
 
       {/* Add Rule Modal */}
       {modalOpen && (
         <div className="modal-back" onClick={() => setModalOpen(false)}>
-          <form
-            className="modal"
-            onClick={(e) => e.stopPropagation()}
-            onSubmit={handleSaveRule}
-          >
+          <form className="modal" onClick={(e) => e.stopPropagation()} onSubmit={handleSaveRule}>
             <div className="modal-h">
               <div>
                 <div style={{ fontWeight: 650, fontSize: 15 }}>{dict.focus.modalTitle}</div>
@@ -382,7 +470,7 @@ export function FocusPage({
                       aria-pressed={targetKind === "app"}
                       onClick={() => {
                         setTargetKind("app");
-                        setSelectedTarget(overrides[0]?.app_id ?? "google.youtube");
+                        setSelectedTarget(overrides[0]?.app_id ?? "");
                       }}
                     >
                       {dict.focus.app}
@@ -392,7 +480,11 @@ export function FocusPage({
                       aria-pressed={targetKind === "category"}
                       onClick={() => {
                         setTargetKind("category");
-                        setSelectedTarget(categories.find((c) => c.category_id === "social")?.category_id ?? categories[0]?.category_id ?? "social");
+                        setSelectedTarget(
+                          categories.find((c) => c.category_id === "social")?.category_id ??
+                            categories[0]?.category_id ??
+                            "social"
+                        );
                       }}
                     >
                       {dict.focus.category}
@@ -424,13 +516,25 @@ export function FocusPage({
               <div style={{ display: "grid", gap: 6 }}>
                 <label style={{ fontSize: 12.5, fontWeight: 600 }}>{dict.focus.condition}</label>
                 <div className="seg" style={{ width: "fit-content" }}>
-                  <button type="button" aria-pressed={condKind === "daily_limit"} onClick={() => setCondKind("daily_limit")}>
+                  <button
+                    type="button"
+                    aria-pressed={condKind === "daily_limit"}
+                    onClick={() => setCondKind("daily_limit")}
+                  >
                     {dict.focus.dailyLimit}
                   </button>
-                  <button type="button" aria-pressed={condKind === "schedule"} onClick={() => setCondKind("schedule")}>
+                  <button
+                    type="button"
+                    aria-pressed={condKind === "schedule"}
+                    onClick={() => setCondKind("schedule")}
+                  >
                     {dict.focus.schedule}
                   </button>
-                  <button type="button" aria-pressed={condKind === "focus_session_only"} onClick={() => setCondKind("focus_session_only")}>
+                  <button
+                    type="button"
+                    aria-pressed={condKind === "focus_session_only"}
+                    onClick={() => setCondKind("focus_session_only")}
+                  >
                     {dict.focus.focusOnly}
                   </button>
                 </div>
@@ -438,7 +542,7 @@ export function FocusPage({
                   <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 4 }}>
                     <input
                       type="number"
-                      min={5}
+                      min={1}
                       max={600}
                       step={5}
                       value={limitMinutes}
@@ -450,10 +554,36 @@ export function FocusPage({
                   </div>
                 )}
                 {condKind === "schedule" && (
-                  <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 4 }}>
-                    <input type="time" value={schedStart} onChange={(e) => setSchedStart(e.target.value)} className="select-in num" />
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 4, flexWrap: "wrap" }}>
+                    <input
+                      type="time"
+                      value={schedStart}
+                      onChange={(e) => setSchedStart(e.target.value)}
+                      className="select-in num"
+                    />
                     <span className="faint">–</span>
-                    <input type="time" value={schedEnd} onChange={(e) => setSchedEnd(e.target.value)} className="select-in num" />
+                    <input
+                      type="time"
+                      value={schedEnd}
+                      onChange={(e) => setSchedEnd(e.target.value)}
+                      className="select-in num"
+                    />
+                    <div className="mini-seg" style={{ marginLeft: "auto" }}>
+                      <button
+                        type="button"
+                        aria-pressed={schedDaysMode === "everyday"}
+                        onClick={() => setSchedDaysMode("everyday")}
+                      >
+                        {dict.focus.everyDay}
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={schedDaysMode === "weekdays"}
+                        onClick={() => setSchedDaysMode("weekdays")}
+                      >
+                        {dict.focus.weekdaysOnly}
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
@@ -491,7 +621,7 @@ export function FocusPage({
               <button type="button" className="btn ghost" onClick={() => setModalOpen(false)}>
                 {dict.focus.cancel}
               </button>
-              <button type="submit" className="btn primary">
+              <button type="submit" className="btn primary" disabled={!selectedTarget}>
                 {dict.focus.saveRule}
               </button>
             </div>

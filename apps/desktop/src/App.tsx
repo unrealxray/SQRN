@@ -1,7 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Activity, Shield, SlidersHorizontal } from "lucide-react";
 import {
   bootstrapSqrn,
+  deleteFocusRuleRemote,
+  deletePrivacyRuleRemote,
+  refreshLiveEntities,
   saveAppOverrideRemote,
   saveCategoryRemote,
   saveDeviceVisibilityRemote,
@@ -85,6 +88,45 @@ export function App() {
     });
   }, []);
 
+  const syncLiveEntities = useCallback(async () => {
+    if (mode !== "live") return;
+    const fresh = await refreshLiveEntities(mode);
+    if (!fresh) return;
+    if (fresh.status) {
+      setStatus(fresh.status);
+      setActiveSession(fresh.status.active_focus_session);
+    }
+    if (fresh.devices?.length) setDevices(fresh.devices);
+    if (fresh.overrides) setOverrides(fresh.overrides);
+    if (fresh.focusRules) setFocusRules(fresh.focusRules);
+    if (fresh.privacyRules) setPrivacyRules(fresh.privacyRules);
+  }, [mode]);
+
+  // Keep observed apps, focus usage, and daemon status fresh in real time
+  useEffect(() => {
+    if (mode !== "live") return;
+    const onVisible = () => {
+      if (document.visibilityState === "visible") {
+        void syncLiveEntities();
+      }
+    };
+    const id = setInterval(onVisible, 8_000);
+    window.addEventListener("focus", onVisible);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(id);
+      window.removeEventListener("focus", onVisible);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [mode, syncLiveEntities]);
+
+  // Refresh immediately when switching to Focus or Settings so new apps always appear
+  useEffect(() => {
+    if (mode === "live" && (tab === "focus" || tab === "settings")) {
+      void syncLiveEntities();
+    }
+  }, [mode, tab, syncLiveEntities]);
+
   useEffect(() => {
     const mq = window.matchMedia?.("(prefers-color-scheme: light)");
     if (!mq) return;
@@ -135,28 +177,49 @@ export function App() {
     void saveAppOverrideRemote(mode, ov);
   };
 
-  const handleUpdateFocusRule = (rule: FocusRule) => {
+  const handleUpdateFocusRule = async (rule: FocusRule) => {
     setFocusRules((prev) => prev.map((r) => (r.rule_id === rule.rule_id ? rule : r)));
-    void saveFocusRuleRemote(mode, rule, false);
+    const saved = await saveFocusRuleRemote(mode, rule, false);
+    setFocusRules((prev) =>
+      prev.map((r) =>
+        r.rule_id === rule.rule_id ? { ...saved, used_today_min: rule.used_today_min } : r
+      )
+    );
   };
 
-  const handleAddFocusRule = (rule: FocusRule) => {
-    setFocusRules((prev) => [rule, ...prev]);
-    void saveFocusRuleRemote(mode, rule, true);
+  const handleAddFocusRule = async (rule: FocusRule) => {
+    const saved = await saveFocusRuleRemote(mode, rule, true);
+    setFocusRules((prev) => [
+      { ...saved, used_today_min: saved.used_today_min ?? rule.used_today_min },
+      ...prev,
+    ]);
   };
 
-  const handleUpdatePrivacyRule = (rule: PrivacyRule) => {
+  const handleDeleteFocusRule = async (ruleId: string) => {
+    setFocusRules((prev) => prev.filter((r) => r.rule_id !== ruleId));
+    await deleteFocusRuleRemote(mode, ruleId);
+  };
+
+  const handleUpdatePrivacyRule = async (rule: PrivacyRule) => {
     setPrivacyRules((prev) => prev.map((r) => (r.rule_id === rule.rule_id ? rule : r)));
-    void savePrivacyRuleRemote(mode, rule, false);
+    const saved = await savePrivacyRuleRemote(mode, rule, false);
+    setPrivacyRules((prev) =>
+      prev.map((r) => (r.rule_id === rule.rule_id ? { ...saved, description: rule.description } : r))
+    );
   };
 
-  const handleAddPrivacyRule = (rule: PrivacyRule) => {
-    setPrivacyRules((prev) => [rule, ...prev]);
-    void savePrivacyRuleRemote(mode, rule, true);
+  const handleAddPrivacyRule = async (rule: PrivacyRule) => {
+    const saved = await savePrivacyRuleRemote(mode, rule, true);
+    setPrivacyRules((prev) => [{ ...saved, description: rule.description }, ...prev]);
   };
 
-  const handleToggleFocusSession = async (active: boolean) => {
-    const sess = await toggleFocusSessionRemote(mode, active, 45);
+  const handleDeletePrivacyRule = async (ruleId: string) => {
+    setPrivacyRules((prev) => prev.filter((r) => r.rule_id !== ruleId));
+    await deletePrivacyRuleRemote(mode, ruleId);
+  };
+
+  const handleToggleFocusSession = async (active: boolean, durationMin = 45) => {
+    const sess = await toggleFocusSessionRemote(mode, active, durationMin);
     setActiveSession(sess);
   };
 
@@ -196,7 +259,7 @@ export function App() {
         lang={lang}
         appId={searchParams.get("app") || "google.youtube"}
         appName={searchParams.get("name") || "YouTube"}
-        usedMinutes={Number(searchParams.get("used") || "45")}
+        usedMinutes={Number(searchParams.get("used") || "0")}
         ruleId={searchParams.get("rule") || "fr-1"}
       />
     );
@@ -280,9 +343,11 @@ export function App() {
           categories={categories}
           overrides={overrides}
           activeSession={activeSession}
-          onUpdateRule={handleUpdateFocusRule}
-          onAddRule={handleAddFocusRule}
-          onToggleFocusSession={handleToggleFocusSession}
+          onUpdateRule={(r) => void handleUpdateFocusRule(r)}
+          onAddRule={(r) => void handleAddFocusRule(r)}
+          onDeleteRule={(id) => void handleDeleteFocusRule(id)}
+          onToggleFocusSession={(a, d) => void handleToggleFocusSession(a, d)}
+          onRefreshLive={() => void syncLiveEntities()}
         />
       )}
 
@@ -303,8 +368,10 @@ export function App() {
           onAddCategory={handleAddCategory}
           onUpdateOverride={handleUpdateOverride}
           onToggleTrackingPaused={handleToggleTrackingPaused}
-          onUpdatePrivacyRule={handleUpdatePrivacyRule}
-          onAddPrivacyRule={handleAddPrivacyRule}
+          onUpdatePrivacyRule={(r) => void handleUpdatePrivacyRule(r)}
+          onAddPrivacyRule={(r) => void handleAddPrivacyRule(r)}
+          onDeletePrivacyRule={(id) => void handleDeletePrivacyRule(id)}
+          onRefreshLive={() => void syncLiveEntities()}
         />
       )}
     </div>

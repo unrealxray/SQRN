@@ -113,6 +113,25 @@ export function ActivityPage({
   const [weekStats, setWeekStats] = useState<WeekStats | null>(null);
   const [monthStats, setMonthStats] = useState<MonthStats | null>(null);
   const [yearStats, setYearStats] = useState<YearStats | null>(null);
+  const [refreshTick, setRefreshTick] = useState(0);
+
+  // Real-time auto-refresh every 5s while visible + instant refresh on window focus
+  useEffect(() => {
+    if (mode !== "live") return;
+    const bump = () => {
+      if (document.visibilityState === "visible") {
+        setRefreshTick((t) => t + 1);
+      }
+    };
+    const id = setInterval(bump, 5_000);
+    window.addEventListener("focus", bump);
+    document.addEventListener("visibilitychange", bump);
+    return () => {
+      clearInterval(id);
+      window.removeEventListener("focus", bump);
+      document.removeEventListener("visibilitychange", bump);
+    };
+  }, [mode]);
 
   const selectedYear = Number(selectedDate.slice(0, 4));
   const selectedMonth = Number(selectedDate.slice(5, 7));
@@ -140,7 +159,7 @@ export function ActivityPage({
     return () => {
       cancelled = true;
     };
-  }, [mode, period, selectedDate, weekStart, selectedYear, selectedMonth, selectedDevices, dayGroupBy, categories, overrides, isLight]);
+  }, [mode, period, selectedDate, weekStart, selectedYear, selectedMonth, selectedDevices, dayGroupBy, categories, overrides, isLight, refreshTick]);
 
   const toggleDevice = (id: string) => {
     setSelectedDevices((prev) =>

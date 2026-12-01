@@ -269,13 +269,14 @@ h1 { font-family: var(--font-display); font-weight: 650; font-size: 22px; letter
 .page-head-sub { color: var(--ink-3); font-size: 13px; }
 .page-head-r { display: flex; align-items: center; gap: 10px; }
 
-.focus-grid { display: grid; grid-template-columns: 1fr 436px; gap: 18px; min-height: 0; }
+.focus-grid { display: grid; grid-template-columns: 1fr 356px; gap: 18px; min-height: 0; align-items: start; }
 .rules-panel { display: grid; grid-template-rows: auto 1fr auto; }
 .rules-list { list-style: none; margin: 0; padding: 12px 14px; display: grid; align-content: start; gap: 8px; }
 .rule-row {
-  display: grid; grid-template-columns: 38px 1fr auto auto; align-items: center; gap: 14px;
+  display: grid; grid-template-columns: 38px 1fr auto auto auto; align-items: center; gap: 12px;
   padding: 12px 14px; border-radius: 12px; background: var(--surface-2); border: 1px solid transparent;
 }
+.icon-btn.del:hover { color: var(--danger); background: color-mix(in srgb, var(--danger) 14%, transparent); }
 .rule-row.off { opacity: .54; }
 .rule-info { min-width: 0; display: grid; gap: 3px; }
 .rule-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }

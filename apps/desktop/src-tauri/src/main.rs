@@ -91,17 +91,27 @@ fn toggle_tray_popover(app: &AppHandle) {
     }
 }
 
-fn open_nudge_window(app: &AppHandle, app_id: &str, app_name: &str, rule_id: &str) {
+fn open_nudge_window(
+    app: &AppHandle,
+    app_id: &str,
+    app_name: &str,
+    rule_id: &str,
+    used_today_min: u32,
+) {
+    if let Some(existing) = app.get_webview_window("nudge") {
+        let _ = existing.show();
+        let _ = existing.unminimize();
+        let _ = existing.set_focus();
+        return;
+    }
+
     let query = format!(
-        "index.html?view=nudge&app={}&name={}&rule={}",
+        "index.html?view=nudge&app={}&name={}&rule={}&used={}",
         url_encode_simple(app_id),
         url_encode_simple(app_name),
-        url_encode_simple(rule_id)
+        url_encode_simple(rule_id),
+        used_today_min
     );
-
-    if let Some(existing) = app.get_webview_window("nudge") {
-        let _ = existing.close();
-    }
 
     if let Ok(win) = WebviewWindowBuilder::new(app, "nudge", WebviewUrl::App(query.into()))
         .title("SQRN Soft Nudge")
@@ -150,6 +160,7 @@ fn close_nudge_target(app: AppHandle, state: State<'_, DesktopState>, _app_id: S
             let _ = win32::enforce_hard_block_window(hwnd);
         }
     }
+    state.collector.clear_nudge_cooldowns();
     if let Some(win) = app.get_webview_window("nudge") {
         let _ = win.close();
     }
@@ -230,6 +241,7 @@ fn main() {
                         rule_id,
                         app_id,
                         app_name,
+                        used_today_min,
                         hwnd_raw,
                         ..
                     } = evt
@@ -239,7 +251,7 @@ fn main() {
                                 *guard = Some(hwnd_raw);
                             }
                         }
-                        open_nudge_window(&nudge_app, &app_id, &app_name, &rule_id);
+                        open_nudge_window(&nudge_app, &app_id, &app_name, &rule_id, used_today_min);
                     }
                 }
             });
