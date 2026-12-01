@@ -49,7 +49,7 @@ pub fn build_api_router(state: ApiState) -> Router {
         .route("/api/v1/devices", get(list_devices))
         .route("/api/v1/devices/{id}", patch(patch_device))
         .route("/api/v1/categories", get(list_categories).post(create_category))
-        .route("/api/v1/categories/{id}", put(put_category))
+        .route("/api/v1/categories/{id}", put(put_category).delete(delete_category))
         .route("/api/v1/apps/overrides", get(list_app_overrides))
         .route("/api/v1/apps/overrides/{app_id}", put(put_app_override))
         .route("/api/v1/apps/icon/{app_id}", get(get_app_icon))
@@ -472,6 +472,29 @@ async fn put_category(
     Ok(Json(cat))
 }
 
+async fn delete_category(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<StatusCode, (StatusCode, String)> {
+    check_auth(&state, &headers)?;
+    let mut cat = state
+        .store
+        .list_categories()
+        .map_err(map_err)?
+        .into_iter()
+        .find(|c| c.category_id == id)
+        .ok_or_else(|| (StatusCode::NOT_FOUND, "category not found".into()))?;
+    if cat.is_system {
+        return Err((StatusCode::BAD_REQUEST, "cannot delete system category".into()));
+    }
+    cat.deleted = true;
+    cat.version += 1;
+    cat.updated_utc_ms = now_utc_ms();
+    state.store.upsert_category(&cat, true).map_err(map_err)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 async fn list_app_overrides(
     State(state): State<ApiState>,
     headers: HeaderMap,
@@ -761,6 +784,11 @@ struct PatchFocusBody {
     enforcement: Option<EnforcementMode>,
     enabled: Option<bool>,
     name: Option<String>,
+    target_kind: Option<FocusTargetKind>,
+    target_apps: Option<Vec<String>>,
+    condition: Option<FocusCondition>,
+    nudge_delay_sec: Option<u32>,
+    snooze_min: Option<u32>,
 }
 
 async fn patch_focus_rule(
@@ -785,6 +813,21 @@ async fn patch_focus_rule(
     }
     if let Some(n) = body.name {
         rule.name = n;
+    }
+    if let Some(tk) = body.target_kind {
+        rule.target_kind = tk;
+    }
+    if let Some(ta) = body.target_apps {
+        rule.target_apps = ta;
+    }
+    if let Some(cond) = body.condition {
+        rule.condition = cond;
+    }
+    if let Some(d) = body.nudge_delay_sec {
+        rule.nudge_delay_sec = d;
+    }
+    if let Some(s) = body.snooze_min {
+        rule.snooze_min = s;
     }
     rule.version += 1;
     rule.updated_utc_ms = now_utc_ms();

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Clock, Lock, Play, Plus, ShieldCheck, Square, Trash2, X } from "lucide-react";
+import { Clock, Lock, Pencil, Play, Plus, ShieldCheck, Square, Trash2, X } from "lucide-react";
 import { AppIcon, CategoryBadge } from "../components/AppIcons";
 import { getDict } from "../i18n/translations";
 import type {
@@ -103,8 +103,9 @@ export function FocusPage({
     return `${mm}:${ss}`;
   })();
 
-  // Add Rule Modal state
+  // Add / Edit Rule Modal state
   const [modalOpen, setModalOpen] = useState(false);
+  const [editingRule, setEditingRule] = useState<FocusRule | null>(null);
   const [targetKind, setTargetKind] = useState<FocusTargetKind>("app");
   const [selectedTarget, setSelectedTarget] = useState<string>("");
   const [condKind, setCondKind] = useState<"daily_limit" | "schedule" | "focus_session_only">("daily_limit");
@@ -119,12 +120,38 @@ export function FocusPage({
 
   const openModal = () => {
     onRefreshLive();
+    setEditingRule(null);
     setTargetKind("app");
     setSelectedTarget(overrides[0]?.app_id ?? "");
     setCondKind("daily_limit");
     setLimitMinutes(30);
+    setSchedStart("09:00");
+    setSchedEnd("13:00");
     setSchedDaysMode("everyday");
     setEnforcement("soft_nudge");
+    setModalOpen(true);
+  };
+
+  const openEditModal = (rule: FocusRule) => {
+    onRefreshLive();
+    setEditingRule(rule);
+    setTargetKind(rule.target_kind);
+    setSelectedTarget(rule.target_apps[0] ?? "");
+    setEnforcement(rule.enforcement);
+    if (rule.condition.type === "daily_limit") {
+      setCondKind("daily_limit");
+      setLimitMinutes(rule.condition.max_minutes);
+    } else if (rule.condition.type === "schedule") {
+      setCondKind("schedule");
+      const w = rule.condition.windows[0];
+      setSchedStart(w ? fmtMinOfDay(w.start_min) : "09:00");
+      setSchedEnd(w ? fmtMinOfDay(w.end_min) : "13:00");
+      setSchedDaysMode(
+        !w || w.days_of_week.length === 0 || w.days_of_week.length === 7 ? "everyday" : "weekdays"
+      );
+    } else {
+      setCondKind("focus_session_only");
+    }
     setModalOpen(true);
   };
 
@@ -164,23 +191,36 @@ export function FocusPage({
         ? ovMap.get(selectedTarget)?.display_name || selectedTarget
         : catMap.get(selectedTarget)?.name || selectedTarget;
 
-    const newRule: FocusRule = {
-      rule_id: `fr-${Date.now()}`,
-      name: displayName,
-      enforcement,
-      target_kind: targetKind,
-      target_apps: [selectedTarget],
-      condition,
-      nudge_delay_sec: 10,
-      snooze_min: 10,
-      enabled: true,
-      version: 1,
-      deleted: false,
-      updated_utc_ms: Date.now(),
-      used_today_min: condKind === "daily_limit" ? 0 : undefined,
-    };
-    onAddRule(newRule);
+    if (editingRule) {
+      onUpdateRule({
+        ...editingRule,
+        name: displayName,
+        enforcement,
+        target_kind: targetKind,
+        target_apps: [selectedTarget],
+        condition,
+        updated_utc_ms: Date.now(),
+      });
+    } else {
+      const newRule: FocusRule = {
+        rule_id: `fr-${Date.now()}`,
+        name: displayName,
+        enforcement,
+        target_kind: targetKind,
+        target_apps: [selectedTarget],
+        condition,
+        nudge_delay_sec: 10,
+        snooze_min: 10,
+        enabled: true,
+        version: 1,
+        deleted: false,
+        updated_utc_ms: Date.now(),
+        used_today_min: condKind === "daily_limit" ? 0 : undefined,
+      };
+      onAddRule(newRule);
+    }
     setModalOpen(false);
+    setEditingRule(null);
   };
 
   const activeCount = rules.filter((r) => r.enabled).length;
@@ -321,15 +361,26 @@ export function FocusPage({
                       }
                     />
 
-                    <button
-                      type="button"
-                      className="icon-btn del"
-                      title={dict.focus.deleteRule}
-                      aria-label={dict.focus.deleteRule}
-                      onClick={() => onDeleteRule(rule.rule_id)}
-                    >
-                      <Trash2 size={15} />
-                    </button>
+                    <div style={{ display: "inline-flex", alignItems: "center", gap: 2 }}>
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        title={dict.focus.editRule}
+                        aria-label={dict.focus.editRule}
+                        onClick={() => openEditModal(rule)}
+                      >
+                        <Pencil size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-btn del"
+                        title={dict.focus.deleteRule}
+                        aria-label={dict.focus.deleteRule}
+                        onClick={() => onDeleteRule(rule.rule_id)}
+                      >
+                        <Trash2 size={15} />
+                      </button>
+                    </div>
                   </li>
                 );
               })}
@@ -452,7 +503,9 @@ export function FocusPage({
           <form className="modal" onClick={(e) => e.stopPropagation()} onSubmit={handleSaveRule}>
             <div className="modal-h">
               <div>
-                <div style={{ fontWeight: 650, fontSize: 15 }}>{dict.focus.modalTitle}</div>
+                <div style={{ fontWeight: 650, fontSize: 15 }}>
+                  {editingRule ? dict.focus.editModalTitle : dict.focus.modalTitle}
+                </div>
                 <div className="faint" style={{ fontSize: 12 }}>{dict.focus.modalSub}</div>
               </div>
               <button type="button" className="icon-btn" onClick={() => setModalOpen(false)} aria-label="Close">
@@ -544,7 +597,7 @@ export function FocusPage({
                       type="number"
                       min={1}
                       max={600}
-                      step={5}
+                      step={1}
                       value={limitMinutes}
                       onChange={(e) => setLimitMinutes(Number(e.target.value))}
                       className="search-in num"
@@ -622,7 +675,7 @@ export function FocusPage({
                 {dict.focus.cancel}
               </button>
               <button type="submit" className="btn primary" disabled={!selectedTarget}>
-                {dict.focus.saveRule}
+                {editingRule ? dict.focus.saveChanges : dict.focus.saveRule}
               </button>
             </div>
           </form>

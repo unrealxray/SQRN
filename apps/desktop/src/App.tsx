@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Activity, Shield, SlidersHorizontal } from "lucide-react";
 import {
   bootstrapSqrn,
+  deleteCategoryRemote,
   deleteFocusRuleRemote,
   deletePrivacyRuleRemote,
   refreshLiveEntities,
@@ -159,14 +160,24 @@ export function App() {
     void saveDeviceVisibilityRemote(mode, deviceId, visible);
   };
 
-  const handleUpdateCategory = (cat: Category) => {
+  const handleUpdateCategory = async (cat: Category) => {
     setCategories((prev) => prev.map((c) => (c.category_id === cat.category_id ? cat : c)));
-    void saveCategoryRemote(mode, cat, false);
+    const saved = await saveCategoryRemote(mode, cat, false);
+    setCategories((prev) => prev.map((c) => (c.category_id === cat.category_id ? saved : c)));
   };
 
-  const handleAddCategory = (cat: Category) => {
-    setCategories((prev) => [...prev, cat]);
-    void saveCategoryRemote(mode, cat, true);
+  const handleAddCategory = async (cat: Category): Promise<Category> => {
+    const saved = await saveCategoryRemote(mode, cat, true);
+    setCategories((prev) => [...prev, saved]);
+    return saved;
+  };
+
+  const handleDeleteCategory = async (categoryId: string) => {
+    setCategories((prev) => prev.filter((c) => c.category_id !== categoryId));
+    setOverrides((prev) =>
+      prev.map((o) => (o.category_id === categoryId ? { ...o, category_id: "uncategorized" } : o))
+    );
+    await deleteCategoryRemote(mode, categoryId);
   };
 
   const handleUpdateOverride = (ov: AppOverride) => {
@@ -364,8 +375,9 @@ export function App() {
           privacyRules={privacyRules}
           onUpdatePreferences={handleUpdatePreferences}
           onToggleDeviceVisibility={handleToggleDeviceVisibility}
-          onUpdateCategory={handleUpdateCategory}
+          onUpdateCategory={(c) => void handleUpdateCategory(c)}
           onAddCategory={handleAddCategory}
+          onDeleteCategory={(id) => void handleDeleteCategory(id)}
           onUpdateOverride={handleUpdateOverride}
           onToggleTrackingPaused={handleToggleTrackingPaused}
           onUpdatePrivacyRule={(r) => void handleUpdatePrivacyRule(r)}

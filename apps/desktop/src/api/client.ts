@@ -269,18 +269,33 @@ export async function saveDeviceVisibilityRemote(mode: ConnectionMode, id: strin
   }
 }
 
-export async function saveCategoryRemote(mode: ConnectionMode, cat: Category, isNew = false) {
+export async function saveCategoryRemote(
+  mode: ConnectionMode,
+  cat: Category,
+  isNew = false
+): Promise<Category> {
   if (mode === "live") {
-    await apiJson(isNew ? "/api/v1/categories" : `/api/v1/categories/${encodeURIComponent(cat.category_id)}`, {
-      method: isNew ? "POST" : "PUT",
-      body: JSON.stringify({
-        name: cat.name,
-        icon_key: cat.icon_key,
-        color_dark: cat.color_dark,
-        color_light: cat.color_light,
-        sort_order: cat.sort_order,
-      }),
-    });
+    const saved = await apiJson<Category>(
+      isNew ? "/api/v1/categories" : `/api/v1/categories/${encodeURIComponent(cat.category_id)}`,
+      {
+        method: isNew ? "POST" : "PUT",
+        body: JSON.stringify({
+          name: cat.name,
+          icon_key: cat.icon_key,
+          color_dark: cat.color_dark,
+          color_light: cat.color_light,
+          sort_order: cat.sort_order,
+        }),
+      }
+    );
+    if (saved) return saved;
+  }
+  return cat;
+}
+
+export async function deleteCategoryRemote(mode: ConnectionMode, categoryId: string): Promise<void> {
+  if (mode === "live") {
+    await apiJson(`/api/v1/categories/${encodeURIComponent(categoryId)}`, { method: "DELETE" });
   }
 }
 

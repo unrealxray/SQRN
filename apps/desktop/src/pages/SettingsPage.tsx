@@ -16,7 +16,7 @@ import {
   X,
 } from "lucide-react";
 import { MODERN_PALETTE_DARK } from "../api/client";
-import { AppIcon, CategoryBadge } from "../components/AppIcons";
+import { AppIcon, CATEGORY_ICON_KEYS, CategoryBadge } from "../components/AppIcons";
 import { getDict } from "../i18n/translations";
 import type {
   AppOverride,
@@ -47,7 +47,8 @@ interface SettingsPageProps {
   onUpdatePreferences: (patch: Partial<UiPreferences>) => void;
   onToggleDeviceVisibility: (deviceId: string, visible: boolean) => void;
   onUpdateCategory: (cat: Category) => void;
-  onAddCategory: (cat: Category) => void;
+  onAddCategory: (cat: Category) => Promise<Category>;
+  onDeleteCategory: (categoryId: string) => void;
   onUpdateOverride: (ov: AppOverride) => void;
   onToggleTrackingPaused: (paused: boolean) => void;
   onUpdatePrivacyRule: (rule: PrivacyRule) => void;
@@ -94,6 +95,7 @@ export function SettingsPage({
   onToggleDeviceVisibility,
   onUpdateCategory,
   onAddCategory,
+  onDeleteCategory,
   onUpdateOverride,
   onToggleTrackingPaused,
   onUpdatePrivacyRule,
@@ -149,16 +151,17 @@ export function SettingsPage({
     setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 1800);
   };
 
-  const handleCreateCategory = (e: React.FormEvent) => {
+  const handleCreateCategory = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = newCatName.trim();
     if (!trimmed) return;
     const slug = trimmed.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "") || `cat_${Date.now()}`;
     const color = MODERN_PALETTE_DARK[categories.length % MODERN_PALETTE_DARK.length];
+    const iconKey = CATEGORY_ICON_KEYS[(categories.length + 13) % CATEGORY_ICON_KEYS.length] ?? "cat_create";
     const created: Category = {
       category_id: `${slug}_${Date.now().toString().slice(-3)}`,
       name: trimmed,
-      icon_key: "cat_create",
+      icon_key: iconKey,
       color_dark: color,
       color_light: color,
       sort_order: categories.length + 1,
@@ -167,8 +170,8 @@ export function SettingsPage({
       deleted: false,
       updated_utc_ms: Date.now(),
     };
-    onAddCategory(created);
-    setSelectedCatId(created.category_id);
+    const saved = await onAddCategory(created);
+    setSelectedCatId(saved.category_id);
     setNewCatName("");
     setAddingCat(false);
   };
@@ -451,8 +454,24 @@ export function SettingsPage({
 
               {selectedCat && (
                 <div className="cpick">
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                    <span style={{ fontSize: 12.5, fontWeight: 600 }}>{selectedCat.name}</span>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                    <span style={{ fontSize: 12.5, fontWeight: 600, display: "flex", alignItems: "center", gap: 6 }}>
+                      {selectedCat.name}
+                      {!selectedCat.is_system && (
+                        <button
+                          type="button"
+                          className="icon-btn del"
+                          style={{ width: 24, height: 24 }}
+                          title={dict.focus.deleteRule}
+                          onClick={() => {
+                            onDeleteCategory(selectedCat.category_id);
+                            setSelectedCatId(categories[0]?.category_id ?? "dev");
+                          }}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      )}
+                    </span>
                     <div className="hex-input">
                       <input
                         type="color"
@@ -467,6 +486,25 @@ export function SettingsPage({
                         maxLength={7}
                       />
                     </div>
+                  </div>
+                  <div className="icon-grid" role="group" aria-label="Category icons">
+                    {CATEGORY_ICON_KEYS.map((ik) => (
+                      <button
+                        key={ik}
+                        type="button"
+                        className={selectedCat.icon_key === ik ? "active" : ""}
+                        title={ik.replace("cat_", "")}
+                        onClick={() =>
+                          onUpdateCategory({
+                            ...selectedCat,
+                            icon_key: ik,
+                            updated_utc_ms: Date.now(),
+                          })
+                        }
+                      >
+                        <CategoryBadge iconKey={ik} color={currentCatHex} size={22} />
+                      </button>
+                    ))}
                   </div>
                   <div className="swatches">
                     {MODERN_PALETTE_DARK.map((hex) => (

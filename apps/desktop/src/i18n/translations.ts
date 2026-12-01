@@ -41,6 +41,8 @@ export const TRANSLATIONS = {
       noData: "No recorded activity for this period yet.",
       appsCount: "apps",
       avgShort: "avg",
+      showAllApps: "Show all",
+      showLess: "Collapse",
     },
     focus: {
       title: "Focus & Blocking",
@@ -93,6 +95,8 @@ export const TRANSLATIONS = {
       howModesWork: "Enforcement modes",
       noRulesYet: "No blocking rules yet",
       noRulesHint: "Click “Add rule” to set a daily limit, schedule, or focus-only block for any app or category.",
+      editModalTitle: "Edit blocking rule",
+      saveChanges: "Save changes",
     },
     settings: {
       title: "Settings",
@@ -219,6 +223,8 @@ export const TRANSLATIONS = {
       noData: "За этот период ещё нет записанной активности.",
       appsCount: "прил.",
       avgShort: "ср.",
+      showAllApps: "Показать все",
+      showLess: "Свернуть",
     },
     focus: {
       title: "Фокус и блокировки",
@@ -271,6 +277,8 @@ export const TRANSLATIONS = {
       howModesWork: "Режимы блокировки",
       noRulesYet: "Правил блокировки пока нет",
       noRulesHint: "Нажми «Добавить правило», чтобы задать дневной лимит, расписание или блокировку на время Фокуса.",
+      editModalTitle: "Изменить правило",
+      saveChanges: "Сохранить изменения",
     },
     settings: {
       title: "Настройки",

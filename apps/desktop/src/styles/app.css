@@ -373,6 +373,13 @@ h1 { font-family: var(--font-display); font-weight: 650; font-size: 22px; letter
 .swatches { display: grid; grid-template-columns: repeat(12, 1fr); gap: 5px; }
 .swatches button { height: 20px; border-radius: 5px; border: 0; cursor: pointer; padding: 0; }
 .swatches button.active { outline: 2px solid var(--ink); outline-offset: 2px; }
+.icon-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 5px; }
+.icon-grid button {
+  height: 30px; border-radius: 7px; border: 1px solid var(--line); background: var(--surface);
+  display: grid; place-items: center; cursor: pointer; padding: 0; transition: border-color .12s, background .12s;
+}
+.icon-grid button:hover { background: var(--surface-3); }
+.icon-grid button.active { border-color: var(--ink); background: var(--surface-3); }
 .hex-input {
   display: flex; align-items: center; gap: 8px; padding: 5px 10px; border-radius: 8px;
   background: var(--surface); border: 1px solid var(--line); font-family: var(--font-mono); font-size: 12px;

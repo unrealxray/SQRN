@@ -161,6 +161,20 @@ impl WindowsCollector {
         let last_input_mono = (now_mono - idle_ms).max(0);
 
         if let Some(fg) = win32::active_foreground() {
+            let exe_lower = fg.exe_name.to_lowercase();
+            if exe_lower == "lockapp.exe" || exe_lower == "logonui.exe" {
+                let closed = self
+                    .tracker
+                    .lock()
+                    .unwrap()
+                    .handle_signal(AfkSignal::SessionLock {
+                        now_mono_ms: now_mono,
+                        now_utc_ms: now_utc,
+                    });
+                self.persist_closed_segments(closed)?;
+                return Ok(());
+            }
+
             let app_id = normalize_app_id(&fg.exe_name);
             let app_name = friendly_app_name(&fg.exe_name, &app_id);
 
