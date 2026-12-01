@@ -101,7 +101,7 @@ fn open_nudge_window(
     if let Some(existing) = app.get_webview_window("nudge") {
         let _ = existing.show();
         let _ = existing.unminimize();
-        let _ = existing.set_focus();
+        let _ = existing.set_always_on_top(true);
         return;
     }
 
@@ -113,17 +113,18 @@ fn open_nudge_window(
         used_today_min
     );
 
-    if let Ok(win) = WebviewWindowBuilder::new(app, "nudge", WebviewUrl::App(query.into()))
+    // Use focused(false) + always_on_top(true) without set_focus() so tao never triggers
+    // its Windows SendInput(VK_LMENU) foreground-stealing hack (which can pop menus / Start).
+    let _ = WebviewWindowBuilder::new(app, "nudge", WebviewUrl::App(query.into()))
         .title("SQRN Soft Nudge")
         .inner_size(450.0, 390.0)
         .resizable(false)
         .decorations(false)
+        .focused(false)
         .always_on_top(true)
+        .skip_taskbar(true)
         .center()
-        .build()
-    {
-        let _ = win.set_focus();
-    }
+        .build();
 }
 
 #[tauri::command]
