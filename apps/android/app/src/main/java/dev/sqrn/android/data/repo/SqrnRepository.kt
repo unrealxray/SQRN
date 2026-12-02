@@ -817,10 +817,20 @@ class SqrnRepository private constructor(context: Context) {
                         platform = updatedDevice.platform,
                         osVersion = updatedDevice.osVersion,
                         appVersion = updatedDevice.appVersion,
+                        visibleInStats = updatedDevice.visibleInStats,
+                        lastSeenUtc = updatedDevice.lastSeenUtcMs,
+                        createdUtc = updatedDevice.createdUtcMs,
                         clockOffsetMs = updatedDevice.clockOffsetMs,
                         clockUncertMs = updatedDevice.clockUncertMs,
                     ),
                 ).getOrThrow()
+
+                // 0) First-time pairing backfill: enqueue existing local history (last 30d) + rules
+                if (dao.getSyncState(STATE_BACKFILL_URL) != serverUrl) {
+                    enqueueInitialBackfill(devId, updatedDevice, now)
+                    dao.setSyncState(SyncStateEntity(STATE_SYNC_CURSOR, "0"))
+                    dao.setSyncState(SyncStateEntity(STATE_BACKFILL_URL, serverUrl))
+                }
 
                 // 1) Push pending outbox batches
                 while (true) {
@@ -838,7 +848,7 @@ class SqrnRepository private constructor(context: Context) {
                 }
 
                 // 2) Pull remote changes from other devices
-                var cursor = dao.getSyncState(STATE_SYNC_CURSOR).orEmpty()
+                var cursor = dao.getSyncState(STATE_SYNC_CURSOR)?.takeIf { it.isNotBlank() } ?: "0"
                 var totalPulled = 0
                 var pages = 0
                 while (pages < MAX_PULL_PAGES) {
@@ -1399,6 +1409,95 @@ class SqrnRepository private constructor(context: Context) {
         return out
     }
 
+    private suspend fun enqueueInitialBackfill(
+        localDeviceId: String,
+        localDevice: DeviceEntity,
+        nowUtcMs: Long,
+    ) {
+        dao.enqueueOutbox(
+            SyncOutboxEntity(
+                entityType = ENTITY_DEVICE,
+                entityId = localDevice.deviceId,
+                payloadJson = serializeDeviceWire(localDevice),
+                createdUtcMs = nowUtcMs,
+            )
+        )
+        for (cat in dao.listCategories()) {
+            if (!cat.isSystem || cat.version > 1L) {
+                dao.enqueueOutbox(
+                    SyncOutboxEntity(
+                        entityType = ENTITY_CATEGORY,
+                        entityId = cat.categoryId,
+                        payloadJson = serializeCategoryWire(cat),
+                        createdUtcMs = nowUtcMs,
+                    )
+                )
+            }
+        }
+        for (ov in dao.listAppOverrides()) {
+            if (ov.isManual || ov.customColor != null) {
+                dao.enqueueOutbox(
+                    SyncOutboxEntity(
+                        entityType = ENTITY_APP_OVERRIDE,
+                        entityId = ov.appId,
+                        payloadJson = serializeAppOverrideWire(ov),
+                        createdUtcMs = nowUtcMs,
+                    )
+                )
+            }
+        }
+        for (rule in dao.listFocusRules()) {
+            dao.enqueueOutbox(
+                SyncOutboxEntity(
+                    entityType = ENTITY_FOCUS_RULE,
+                    entityId = rule.ruleId,
+                    payloadJson = serializeFocusRuleWire(rule),
+                    createdUtcMs = nowUtcMs,
+                )
+            )
+        }
+        for (rule in dao.listPrivacyRules()) {
+            dao.enqueueOutbox(
+                SyncOutboxEntity(
+                    entityType = ENTITY_PRIVACY_RULE,
+                    entityId = rule.ruleId,
+                    payloadJson = serializePrivacyRuleWire(rule),
+                    createdUtcMs = nowUtcMs,
+                )
+            )
+        }
+        val lookbackStart = nowUtcMs - 30L * 86_400_000L
+        val localSegments = dao.querySegmentsInRange(lookbackStart, nowUtcMs + 60_000L)
+            .filter { it.deviceId == localDeviceId }
+        for (seg in localSegments) {
+            dao.enqueueOutbox(
+                SyncOutboxEntity(
+                    entityType = ENTITY_ACTIVITY_SEGMENT,
+                    entityId = seg.segmentId,
+                    payloadJson = serializeSegmentWire(seg),
+                    createdUtcMs = nowUtcMs,
+                )
+            )
+        }
+        updateOutboxCount()
+    }
+
+    private fun serializeDeviceWire(device: DeviceEntity): String =
+        gson.toJson(
+            JsonObject().apply {
+                addProperty("device_id", device.deviceId)
+                addProperty("name", device.name)
+                addProperty("platform", device.platform)
+                addProperty("os_version", device.osVersion)
+                addProperty("app_version", device.appVersion)
+                addProperty("visible_in_stats", device.visibleInStats)
+                addProperty("last_seen_utc", device.lastSeenUtcMs)
+                addProperty("clock_offset_ms", device.clockOffsetMs)
+                addProperty("clock_uncert_ms", device.clockUncertMs)
+                addProperty("created_utc", device.createdUtcMs)
+            }
+        )
+
     private fun serializeSegmentWire(seg: ActivitySegmentEntity): String =
         gson.toJson(
             JsonObject().apply {
@@ -1419,8 +1518,10 @@ class SqrnRepository private constructor(context: Context) {
                 addProperty("app_name", seg.appName)
                 addProperty("category", seg.category)
                 addProperty("privacy_mode", seg.privacyMode)
-                addProperty("confidence_score", seg.confidenceScore)
+                addProperty("confidence_score", seg.confidenceScore.toDouble())
+                addProperty("confidence_flags", 2)
                 addProperty("source_kind", seg.sourceKind)
+                addProperty("is_mirror_hint", false)
                 addProperty("updated_utc_ms", seg.updatedUtcMs)
             }
         )
@@ -1475,10 +1576,10 @@ class SqrnRepository private constructor(context: Context) {
             osVersion = obj.str("os_version", "osVersion").orEmpty(),
             appVersion = obj.str("app_version", "appVersion").orEmpty(),
             visibleInStats = obj.bool("visible_in_stats", "visibleInStats") ?: true,
-            lastSeenUtcMs = obj.lng("last_seen_utc_ms", "lastSeenUtcMs") ?: nowUtcMs,
+            lastSeenUtcMs = obj.lng("last_seen_utc", "last_seen_utc_ms", "lastSeenUtcMs") ?: nowUtcMs,
             clockOffsetMs = obj.lng("clock_offset_ms", "clockOffsetMs") ?: 0L,
             clockUncertMs = obj.lng("clock_uncert_ms", "clockUncertMs") ?: 5_000L,
-            createdUtcMs = obj.lng("created_utc_ms", "createdUtcMs") ?: nowUtcMs,
+            createdUtcMs = obj.lng("created_utc", "created_utc_ms", "createdUtcMs") ?: nowUtcMs,
         )
     }
 
@@ -1559,8 +1660,16 @@ class SqrnRepository private constructor(context: Context) {
                 addProperty("name", rule.name)
                 addProperty("enforcement", rule.enforcement)
                 addProperty("target_kind", rule.targetKind)
-                addProperty("target_apps_json", rule.targetAppsJson)
-                addProperty("condition_json", rule.conditionJson)
+                val targetEl = runCatching { JsonParser.parseString(rule.targetAppsJson) }
+                    .getOrNull()
+                    ?.takeIf { it.isJsonArray }
+                    ?: JsonParser.parseString("[]")
+                val condEl = runCatching { JsonParser.parseString(rule.conditionJson) }
+                    .getOrNull()
+                    ?.takeIf { it.isJsonObject }
+                    ?: JsonParser.parseString("""{"type":"daily_limit","max_minutes":60}""")
+                add("target_apps", targetEl)
+                add("condition", condEl)
                 addProperty("nudge_delay_sec", rule.nudgeDelaySec)
                 addProperty("snooze_min", rule.snoozeMin)
                 addProperty("enabled", rule.enabled)
@@ -1606,7 +1715,13 @@ class SqrnRepository private constructor(context: Context) {
                 addProperty("name", rule.name)
                 addProperty("mode", rule.mode)
                 rule.matchAppGlob?.let { addProperty("match_app_glob", it) }
-                rule.scheduleJson?.let { addProperty("schedule_json", it) }
+                rule.scheduleJson?.let { raw ->
+                    runCatching { JsonParser.parseString(raw) }
+                        .getOrNull()
+                        ?.takeIf { it.isJsonObject }
+                        ?.let { add("schedule", it) }
+                }
+                addProperty("mask_title_only", false)
                 addProperty("enabled", rule.enabled)
                 addProperty("version", rule.version)
                 addProperty("deleted", rule.deleted)
@@ -1745,6 +1860,7 @@ class SqrnRepository private constructor(context: Context) {
         private const val STATE_LAST_COLLECT_UTC_MS = "last_collect_utc_ms"
         private const val STATE_LAST_SYNC_UTC_MS = "last_sync_utc_ms"
         private const val STATE_SYNC_CURSOR = "sync_cursor"
+        private const val STATE_BACKFILL_URL = "initial_backfill_url"
 
         private const val PREF_THEME = "theme"
         private const val PREF_LANGUAGE = "language"

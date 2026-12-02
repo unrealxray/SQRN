@@ -22,3 +22,6 @@ uuid = { version = "1", features = ["v4", "v7", "serde"] }
 sqrn-core = { path = "../../../crates/sqrn-core" }
 sqrn-collector-win = { path = "../../../crates/sqrn-collector-win" }
 sqrn-api = { path = "../../../crates/sqrn-api" }
+sqrn-sync-server = { path = "../../../crates/sqrn-sync-server" }
+sqrn-sync-client = { path = "../../../crates/sqrn-sync-client" }
+axum = "0.8"

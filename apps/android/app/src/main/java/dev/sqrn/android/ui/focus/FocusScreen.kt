@@ -393,15 +393,13 @@ fun FocusScreen(
                 ) {
                     Text(
                         text = t(
-                            "User-space enforcement only: Soft Nudge shows a 10s pause overlay; Hard Block returns to Home. No Device Admin, root, or anti-uninstall locks.",
-                            "Только user-space контроль: мягкий режим показывает 10-сек паузу, жёсткий возвращает на рабочий стол. Без Device Admin, root и запрета удаления.",
+                            "Soft Nudge shows a 10s pause overlay; Hard Block returns to Home. Runs strictly in user-space with no Device Admin or root.",
+                            "Мягкий режим показывает 10-сек паузу, жёсткий возвращает на рабочий стол. Работает без root, Device Admin и запрета удаления.",
                         ),
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.ink3,
-                        lineHeight = 17.sp,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        lineHeight = 18.sp,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                     )
                 }
             }
@@ -518,9 +516,10 @@ private fun FocusSessionCard(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Row(
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
@@ -541,21 +540,25 @@ private fun FocusSessionCard(
                             modifier = Modifier.size(20.dp),
                         )
                     }
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = t("Focus Session", "Фокус-сессия"),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = colors.ink,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                         Text(
                             text = if (isActive) {
                                 t("Focus rules active now", "Правила фокуса сейчас активны")
                             } else {
-                                t("Pick duration and lock in", "Выберите длительность и начните")
+                                t("Pick duration and lock in", "Выберите длительность")
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.ink2,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
@@ -569,7 +572,7 @@ private fun FocusSessionCard(
                     ),
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
@@ -584,6 +587,8 @@ private fun FocusSessionCard(
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Medium,
                             color = if (isActive) colors.ok else colors.ink2,
+                            maxLines = 1,
+                            softWrap = false,
                         )
                     }
                 }

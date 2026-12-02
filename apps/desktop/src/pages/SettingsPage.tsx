@@ -1,12 +1,15 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
+import QRCode from "qrcode";
 import {
   Check,
   Copy,
+  Eye,
   EyeOff,
   Laptop,
   Monitor,
   Palette,
   Plus,
+  QrCode,
   RefreshCw,
   Shield,
   Sliders,
@@ -15,7 +18,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { MODERN_PALETTE_DARK } from "../api/client";
+import { MODERN_PALETTE_DARK, triggerSyncNow } from "../api/client";
 import { AppIcon, CATEGORY_ICON_KEYS, CategoryBadge } from "../components/AppIcons";
 import { getDict } from "../i18n/translations";
 import type {
@@ -124,6 +127,53 @@ export function SettingsPage({
   // Sync & Copy feedback
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
+  const [syncFeedback, setSyncFeedback] = useState<string | null>(null);
+  const [showSyncToken, setShowSyncToken] = useState(false);
+  const [selectedHubUrl, setSelectedHubUrl] = useState<string>("");
+  const [qrDataUrl, setQrDataUrl] = useState<string>("");
+
+  const hubUrls = useMemo(() => {
+    const detected = status.sync_hub_urls?.filter(Boolean) ?? [];
+    if (detected.length > 0) return detected;
+    return status.sync_server_url ? [status.sync_server_url] : [];
+  }, [status.sync_hub_urls, status.sync_server_url]);
+
+  const activeHubUrl = useMemo(() => {
+    if (selectedHubUrl && hubUrls.includes(selectedHubUrl)) return selectedHubUrl;
+    return hubUrls[0] ?? status.sync_server_url;
+  }, [selectedHubUrl, hubUrls, status.sync_server_url]);
+
+  const activeSyncToken = status.sync_hub_token || "";
+
+  const pairingUri = useMemo(() => {
+    if (!activeHubUrl) return "";
+    const params = new URLSearchParams({ url: activeHubUrl });
+    if (activeSyncToken) params.set("token", activeSyncToken);
+    return `sqrn://sync?${params.toString()}`;
+  }, [activeHubUrl, activeSyncToken]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!pairingUri) {
+      setQrDataUrl("");
+      return;
+    }
+    QRCode.toDataURL(pairingUri, {
+      width: 220,
+      margin: 2,
+      errorCorrectionLevel: "M",
+      color: { dark: "#0C0D11", light: "#FFFFFF" },
+    })
+      .then((url) => {
+        if (!cancelled) setQrDataUrl(url);
+      })
+      .catch(() => {
+        if (!cancelled) setQrDataUrl("");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [pairingUri]);
 
   const selectedCat = useMemo(
     () => categories.find((c) => c.category_id === selectedCatId) ?? categories[0],
@@ -142,13 +192,54 @@ export function SettingsPage({
   }, [overrides, appSearch, appFilter]);
 
   const handleCopy = async (key: string, text: string) => {
+    const value = (text ?? "").trim();
+    if (!value) return;
+    let ok = false;
     try {
-      await navigator.clipboard.writeText(text);
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(value);
+        ok = true;
+      }
     } catch {
-      // Fallback ignored in headless environments
+      ok = false;
     }
-    setCopiedKey(key);
-    setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 1800);
+    if (!ok) {
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = value;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        ta.style.pointerEvents = "none";
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        ok = document.execCommand("copy");
+        document.body.removeChild(ta);
+      } catch {
+        ok = false;
+      }
+    }
+    if (ok) {
+      setCopiedKey(key);
+      setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 1800);
+    }
+  };
+
+  const handleSyncNow = async () => {
+    setSyncing(true);
+    setSyncFeedback(null);
+    const res = await triggerSyncNow(mode);
+    setSyncing(false);
+    if (res.ok) {
+      setSyncFeedback(
+        `${dict.settings.syncDone}${res.latency_ms ? ` · ${res.latency_ms}ms` : ""}`
+      );
+      onRefreshLive();
+      setTimeout(() => setSyncFeedback(null), 2600);
+    } else {
+      setSyncFeedback(res.error || "Sync failed");
+    }
   };
 
   const handleCreateCategory = async (e: React.FormEvent) => {
@@ -758,28 +849,136 @@ export function SettingsPage({
               <div className="ssec-h">
                 <h2>
                   {dict.settings.deltaSync}
-                  <span className="tag-ok">
-                    <i className="dot" />
-                    {status.sync_connected ? dict.settings.connected : dict.settings.offline}
+                  <span className={status.sync_connected || status.sync_hub_running ? "tag-ok" : "rule-badge"}>
+                    {(status.sync_connected || status.sync_hub_running) && <i className="dot" />}
+                    {status.sync_hub_running
+                      ? dict.settings.hubActive
+                      : status.sync_connected
+                      ? dict.settings.connected
+                      : dict.settings.offline}
                   </span>
                 </h2>
-                <button
-                  type="button"
-                  className="btn"
-                  disabled={syncing}
-                  onClick={() => {
-                    setSyncing(true);
-                    setTimeout(() => setSyncing(false), 700);
-                  }}
-                >
-                  <RefreshCw size={14} />
-                  <span>{dict.settings.syncNow}</span>
-                </button>
+                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                  {syncFeedback && (
+                    <span className="faint num" style={{ fontSize: 12 }}>
+                      {syncFeedback}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={syncing}
+                    onClick={handleSyncNow}
+                  >
+                    <RefreshCw size={14} className={syncing ? "spin" : ""} />
+                    <span>{dict.settings.syncNow}</span>
+                  </button>
+                </div>
               </div>
+
+              {/* QR Pairing Card for Android */}
+              <div className="qr-pair-card">
+                <div className="qr-box">
+                  {qrDataUrl ? (
+                    <img src={qrDataUrl} alt="SQRN Sync QR" width={156} height={156} />
+                  ) : (
+                    <div className="qr-placeholder">
+                      <QrCode size={42} />
+                    </div>
+                  )}
+                </div>
+                <div className="qr-info">
+                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <QrCode size={15} />
+                    <strong style={{ fontSize: 14 }}>{dict.settings.pairPhoneTitle}</strong>
+                  </div>
+                  <p className="desc" style={{ lineHeight: 1.45 }}>
+                    {dict.settings.pairPhoneDesc}
+                  </p>
+
+                  {hubUrls.length > 1 && (
+                    <div className="ip-chips" role="group" aria-label="Network interfaces">
+                      {hubUrls.map((u) => {
+                        const isTs = u.includes("://100.");
+                        const label = isTs
+                          ? `Tailscale · ${u.replace(/^https?:\/\//, "")}`
+                          : `Wi-Fi / LAN · ${u.replace(/^https?:\/\//, "")}`;
+                        return (
+                          <button
+                            key={u}
+                            type="button"
+                            className="ip-chip"
+                            aria-pressed={activeHubUrl === u}
+                            onClick={() => setSelectedHubUrl(u)}
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  <div className="pair-row">
+                    <div style={{ minWidth: 0 }}>
+                      <span className="pair-lbl">{dict.settings.syncServer}</span>
+                      <div className="pair-val num">{activeHubUrl}</div>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{ height: 30, padding: "0 11px", fontSize: 12.5 }}
+                      onClick={() => handleCopy("sync_url", activeHubUrl)}
+                    >
+                      {copiedKey === "sync_url" ? <Check size={13} /> : <Copy size={13} />}
+                      <span>{copiedKey === "sync_url" ? dict.settings.copied : dict.settings.copyUrl}</span>
+                    </button>
+                  </div>
+
+                  {activeSyncToken && (
+                    <div className="pair-row">
+                      <div style={{ minWidth: 0 }}>
+                        <span className="pair-lbl">{dict.settings.syncToken}</span>
+                        <div className="pair-val num">
+                          {showSyncToken
+                            ? activeSyncToken
+                            : `${activeSyncToken.slice(0, 12)}••••••••••••`}
+                        </div>
+                      </div>
+                      <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          style={{ width: 30, height: 30 }}
+                          onClick={() => setShowSyncToken((v) => !v)}
+                          aria-label="Toggle token visibility"
+                        >
+                          {showSyncToken ? <EyeOff size={14} /> : <Eye size={14} />}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn"
+                          style={{ height: 30, padding: "0 11px", fontSize: 12.5 }}
+                          onClick={() => handleCopy("sync_token", activeSyncToken)}
+                        >
+                          {copiedKey === "sync_token" ? <Check size={13} /> : <Copy size={13} />}
+                          <span>
+                            {copiedKey === "sync_token" ? dict.settings.copied : dict.settings.copyToken}
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  <p className="faint" style={{ margin: 0, fontSize: 11.5 }}>
+                    {dict.settings.firewallHint}
+                  </p>
+                </div>
+              </div>
+
               <div className="kvgrid">
                 <div className="kv">
                   <span>{dict.settings.syncServer}</span>
-                  <b className="num">{status.sync_server_url}</b>
+                  <b className="num">{activeHubUrl}</b>
                 </div>
                 <div className="kv">
                   <span>{dict.settings.clockSkew}</span>
@@ -815,6 +1014,7 @@ export function SettingsPage({
                 <button
                   type="button"
                   className="btn"
+                  disabled={!status.local_api_token}
                   onClick={() => handleCopy("token", status.local_api_token)}
                 >
                   {copiedKey === "token" ? <Check size={14} /> : <Copy size={14} />}

@@ -18,19 +18,32 @@ use sqrn_core::{
     FocusTargetKind, GroupBy, PrivacyAction, PrivacyRule, SqrnError, SqrnStore,
 };
 
+pub type SyncTriggerTx =
+    tokio::sync::mpsc::Sender<tokio::sync::oneshot::Sender<Result<serde_json::Value, String>>>;
+
 #[derive(Clone)]
 pub struct ApiState {
     pub store: Arc<SqrnStore>,
     pub bearer_token: Option<String>,
+    pub display_local_token: Option<String>,
     pub bind_url: String,
+    pub sync_hub_port: u16,
+    pub sync_hub_token: Option<String>,
+    pub sync_hub_running: bool,
+    pub sync_trigger: Option<SyncTriggerTx>,
 }
 
 impl ApiState {
     pub fn new(store: Arc<SqrnStore>, bearer_token: Option<String>, bind_url: String) -> Self {
         Self {
             store,
+            display_local_token: bearer_token.clone(),
             bearer_token,
             bind_url,
+            sync_hub_port: 47821,
+            sync_hub_token: None,
+            sync_hub_running: false,
+            sync_trigger: None,
         }
     }
 }
@@ -38,6 +51,8 @@ impl ApiState {
 pub fn build_api_router(state: ApiState) -> Router {
     Router::new()
         .route("/api/v1/status", get(get_status))
+        .route("/api/v1/sync/now", post(trigger_sync_now))
+        .route("/api/v1/sync/config", put(put_sync_config))
         .route("/api/v1/stats/day", get(get_day_stats))
         .route("/api/v1/stats/week", get(get_week_stats))
         .route("/api/v1/stats/month", get(get_month_stats))
@@ -77,7 +92,14 @@ pub async fn serve_loopback(
     bearer_token: Option<String>,
 ) -> std::io::Result<()> {
     let url = format!("http://{addr}");
-    let app = build_api_router(ApiState::new(store, bearer_token, url));
+    serve_loopback_with_state(ApiState::new(store, bearer_token, url), addr).await
+}
+
+pub async fn serve_loopback_with_state(
+    state: ApiState,
+    addr: std::net::SocketAddr,
+) -> std::io::Result<()> {
+    let app = build_api_router(state);
     let listener = tokio::net::TcpListener::bind(addr).await?;
     axum::serve(listener, app).await
 }
@@ -134,12 +156,101 @@ fn default_tz() -> String {
     }
 }
 
+fn is_usable_lan_ipv4(ip: std::net::Ipv4Addr) -> bool {
+    let o = ip.octets();
+    if ip.is_loopback() || ip.is_unspecified() || ip.is_link_local() || ip.is_multicast() || ip.is_broadcast() {
+        return false;
+    }
+    // Exclude Clash / Mihomo TUN fake-ip range 198.18.0.0/15
+    if o[0] == 198 && (o[1] == 18 || o[1] == 19) {
+        return false;
+    }
+    true
+}
+
+fn lan_ip_priority(ip: std::net::Ipv4Addr) -> u8 {
+    let o = ip.octets();
+    // 0: 192.168.x.x Wi-Fi / home LAN (highest priority for same-Wi-Fi pairing)
+    if o[0] == 192 && o[1] == 168 {
+        return 0;
+    }
+    // 1: 100.64.0.0/10 Tailscale mesh VPN
+    if o[0] == 100 && (o[1] & 0b1100_0000) == 64 {
+        return 1;
+    }
+    // 2: 10.x.x.x campus / office LAN
+    if o[0] == 10 {
+        return 2;
+    }
+    // 3: 172.16.0.0/12 (often LAN or WSL/Docker virtual adapters)
+    if o[0] == 172 && (16..=31).contains(&o[1]) {
+        return 3;
+    }
+    4
+}
+
+pub fn detect_lan_sync_urls(port: u16) -> Vec<String> {
+    let mut ips: Vec<std::net::Ipv4Addr> = Vec::new();
+
+    // 1. UDP routing table probes (zero network packets sent, instant)
+    for target in ["192.168.1.1:80", "10.0.0.1:80", "100.100.100.100:53", "8.8.8.8:80"] {
+        if let Ok(sock) = std::net::UdpSocket::bind("0.0.0.0:0") {
+            if sock.connect(target).is_ok() {
+                if let Ok(std::net::SocketAddr::V4(v4)) = sock.local_addr() {
+                    let ip = *v4.ip();
+                    if is_usable_lan_ipv4(ip) && !ips.contains(&ip) {
+                        ips.push(ip);
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Windows ipconfig scan (hidden console) to catch real Wi-Fi IPs even under Clash/TUN VPN
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        if let Ok(out) = std::process::Command::new("ipconfig")
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+        {
+            let text = String::from_utf8_lossy(&out.stdout);
+            for line in text.lines() {
+                if !line.to_ascii_lowercase().contains("ipv4") {
+                    continue;
+                }
+                if let Some((_, rhs)) = line.rsplit_once(':') {
+                    let cleaned = rhs
+                        .trim()
+                        .split(|c: char| !c.is_ascii_digit() && c != '.')
+                        .next()
+                        .unwrap_or("");
+                    if let Ok(ip) = cleaned.parse::<std::net::Ipv4Addr>() {
+                        if is_usable_lan_ipv4(ip) && !ips.contains(&ip) {
+                            ips.push(ip);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    ips.sort_by_key(|ip| (lan_ip_priority(*ip), ip.octets()));
+    ips.into_iter()
+        .map(|ip| format!("http://{ip}:{port}"))
+        .collect()
+}
+
 #[derive(Debug, Serialize)]
 struct StatusResponse {
     online: bool,
     api_version: &'static str,
     tracking_paused: bool,
     sync_connected: bool,
+    sync_hub_running: bool,
+    sync_hub_urls: Vec<String>,
+    sync_hub_token: String,
     sync_latency_ms: Option<i64>,
     last_sync_utc_ms: Option<i64>,
     clock_offset_ms: i64,
@@ -168,11 +279,25 @@ async fn get_status(
         .get_sync_state("last_sync_utc")
         .map_err(map_err)?
         .and_then(|v| v.parse::<i64>().ok());
-    let sync_url = state
+    let last_latency = state
+        .store
+        .get_sync_state("last_sync_latency_ms")
+        .map_err(map_err)?
+        .and_then(|v| v.parse::<i64>().ok());
+    let sync_hub_urls = if state.sync_hub_running {
+        detect_lan_sync_urls(state.sync_hub_port)
+    } else {
+        Vec::new()
+    };
+    let saved_sync_url = state
         .store
         .get_preference("sync_server_url")
         .map_err(map_err)?
-        .unwrap_or_else(|| "http://127.0.0.1:47821".into());
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let sync_url = saved_sync_url
+        .or_else(|| sync_hub_urls.first().cloned())
+        .unwrap_or_else(|| format!("http://127.0.0.1:{}", state.sync_hub_port));
     let devices = state.store.list_devices().map_err(map_err)?;
     let (clock_offset_ms, clock_uncert_ms) = devices
         .first()
@@ -181,19 +306,28 @@ async fn get_status(
     let outbox_pending = state.store.count_outbox().map_err(map_err)?;
     let active_focus_session = state.store.active_focus_session().map_err(map_err)?;
 
+    let local_token = state
+        .bearer_token
+        .clone()
+        .or_else(|| state.display_local_token.clone())
+        .unwrap_or_default();
+
     Ok(Json(StatusResponse {
         online: true,
         api_version: "1.0",
         tracking_paused: paused,
-        sync_connected: last_sync.is_some(),
-        sync_latency_ms: last_sync.map(|_| 14),
+        sync_connected: last_sync.is_some() || state.sync_hub_running,
+        sync_hub_running: state.sync_hub_running,
+        sync_hub_urls,
+        sync_hub_token: state.sync_hub_token.clone().unwrap_or_default(),
+        sync_latency_ms: last_latency.or_else(|| last_sync.map(|_| 12)),
         last_sync_utc_ms: last_sync,
         clock_offset_ms,
         clock_uncert_ms,
         outbox_pending,
         sync_server_url: sync_url,
         local_api_url: state.bind_url.clone(),
-        local_api_token: state.bearer_token.clone().unwrap_or_default(),
+        local_api_token: local_token,
         current_app_id: None,
         current_app_name: None,
         active_focus_session,
@@ -904,6 +1038,59 @@ async fn set_tracking_pause(
         .set_sync_state("tracking_paused", if body.paused { "true" } else { "false" })
         .map_err(map_err)?;
     Ok(Json(serde_json::json!({ "tracking_paused": body.paused })))
+}
+
+async fn trigger_sync_now(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    check_auth(&state, &headers)?;
+    let Some(tx) = state.sync_trigger.as_ref() else {
+        return Ok(Json(serde_json::json!({
+            "ok": false,
+            "error": "sync loop not active"
+        })));
+    };
+    let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+    if tx.send(reply_tx).await.is_err() {
+        return Ok(Json(serde_json::json!({
+            "ok": false,
+            "error": "sync channel closed"
+        })));
+    }
+    match tokio::time::timeout(std::time::Duration::from_secs(12), reply_rx).await {
+        Ok(Ok(Ok(report))) => Ok(Json(report)),
+        Ok(Ok(Err(err))) => Ok(Json(serde_json::json!({ "ok": false, "error": err }))),
+        _ => Ok(Json(serde_json::json!({ "ok": false, "error": "sync timed out" }))),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct SyncConfigBody {
+    sync_server_url: Option<String>,
+    sync_token: Option<String>,
+}
+
+async fn put_sync_config(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+    Json(body): Json<SyncConfigBody>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    check_auth(&state, &headers)?;
+    if let Some(url) = body.sync_server_url {
+        let trimmed = url.trim().to_string();
+        state
+            .store
+            .set_preference("sync_server_url", &trimmed, false)
+            .map_err(map_err)?;
+    }
+    if let Some(tok) = body.sync_token {
+        state
+            .store
+            .set_sync_state("sync_remote_token", tok.trim())
+            .map_err(map_err)?;
+    }
+    Ok(Json(serde_json::json!({ "ok": true })))
 }
 
 #[cfg(test)]

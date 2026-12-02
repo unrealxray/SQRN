@@ -17,7 +17,7 @@ import {
   fetchWeekStats,
   fetchYearStats,
 } from "../api/client";
-import { AppIcon } from "../components/AppIcons";
+import { AppIcon, CategoryBadge } from "../components/AppIcons";
 import { DonutChart } from "../components/charts/DonutChart";
 import { MonthCalendar } from "../components/charts/MonthCalendar";
 import { WeekBarChart } from "../components/charts/WeekBarChart";
@@ -99,9 +99,18 @@ export function ActivityPage({
   const [period, setPeriod] = useState<ActivityPeriod>("day");
   const [selectedDate, setSelectedDate] = useState<string>(todayIso);
   const [appsExpanded, setAppsExpanded] = useState<boolean>(false);
+  const [expandedCatIds, setExpandedCatIds] = useState<string[]>([]);
   const [selectedDevices, setSelectedDevices] = useState<string[]>(() =>
     devices.filter((d) => d.visible_in_stats).map((d) => d.device_id)
   );
+
+  const catMap = useMemo(() => new Map(categories.map((c) => [c.category_id, c])), [categories]);
+
+  const toggleCatExpand = (catId: string) => {
+    setExpandedCatIds((prev) =>
+      prev.includes(catId) ? prev.filter((x) => x !== catId) : [...prev, catId]
+    );
+  };
 
   // Sync device filter when Settings changes visible_in_stats
   useEffect(() => {
@@ -207,6 +216,73 @@ export function ActivityPage({
     if (!dayStats) return 0;
     return Object.values(dayStats.device_time_ms).reduce((a, b) => a + b, 0);
   }, [dayStats]);
+
+  const dayCategoryGroups = useMemo(() => {
+    if (!dayStats) return [];
+    const grouped = new Map<
+      string,
+      {
+        categoryId: string;
+        name: string;
+        iconKey: string;
+        color: string;
+        durationMs: number;
+        apps: typeof dayStats.apps;
+      }
+    >();
+
+    for (const app of dayStats.apps) {
+      const cat = catMap.get(app.category_id);
+      const color = isLight
+        ? cat?.color_light || app.color_light || app.color
+        : cat?.color_dark || app.color_dark || app.color;
+      const existing = grouped.get(app.category_id);
+      if (existing) {
+        existing.durationMs += app.duration_ms;
+        existing.apps.push(app);
+      } else {
+        grouped.set(app.category_id, {
+          categoryId: app.category_id,
+          name: cat?.name || app.category_name,
+          iconKey: cat?.icon_key || "cat_none",
+          color,
+          durationMs: app.duration_ms,
+          apps: [app],
+        });
+      }
+    }
+
+    if (dayGroupBy === "category") {
+      for (const slice of dayStats.donut_slices) {
+        if (!grouped.has(slice.id) && slice.duration_ms > 0) {
+          const cat = catMap.get(slice.id);
+          grouped.set(slice.id, {
+            categoryId: slice.id,
+            name: cat?.name || slice.label,
+            iconKey: cat?.icon_key || slice.icon_key || "cat_none",
+            color: isLight
+              ? cat?.color_light || slice.color_light || slice.color
+              : cat?.color_dark || slice.color_dark || slice.color,
+            durationMs: slice.duration_ms,
+            apps: [],
+          });
+        }
+      }
+    }
+
+    const totalMs = Math.max(
+      1,
+      Array.from(grouped.values()).reduce((sum, g) => sum + g.durationMs, 0)
+    );
+
+    return Array.from(grouped.values())
+      .map((g) => ({
+        ...g,
+        share: g.durationMs / totalMs,
+        apps: [...g.apps].sort((a, b) => b.duration_ms - a.duration_ms),
+      }))
+      .sort((a, b) => b.durationMs - a.durationMs);
+  }, [dayStats, catMap, isLight, dayGroupBy]);
 
   const peakWeekDay = useMemo(() => {
     if (!weekStats?.days.length) return null;
@@ -331,93 +407,237 @@ export function ActivityPage({
           </section>
 
           <section className="panel">
-            <div className="panel-h" style={{ paddingBottom: 6 }}>
-              <h2>{dict.activity.apps}</h2>
-              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <span className="aside num">
-                  {dayStats.apps.length} {dict.activity.appsCount}
-                </span>
-                {dayStats.apps.length > 8 && (
-                  <button
-                    type="button"
-                    className="btn ghost"
-                    style={{ height: 26, padding: "0 8px", fontSize: 12 }}
-                    onClick={() => setAppsExpanded((v) => !v)}
-                  >
-                    <span>
-                      {appsExpanded
-                        ? dict.activity.showLess
-                        : `${dict.activity.showAllApps} (${dayStats.apps.length})`}
+            {dayGroupBy === "category" ? (
+              <>
+                <div className="panel-h" style={{ paddingBottom: 6 }}>
+                  <h2>{dict.activity.categories}</h2>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <span className="aside num">
+                      {dayCategoryGroups.length} {dict.activity.categoriesCount}
                     </span>
-                    {appsExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-                  </button>
+                    {dayCategoryGroups.length > 8 && (
+                      <button
+                        type="button"
+                        className="btn ghost"
+                        style={{ height: 26, padding: "0 8px", fontSize: 12 }}
+                        onClick={() => setAppsExpanded((v) => !v)}
+                      >
+                        <span>
+                          {appsExpanded
+                            ? dict.activity.showLess
+                            : `${dict.activity.showAllApps} (${dayCategoryGroups.length})`}
+                        </span>
+                        {appsExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {dayCategoryGroups.length === 0 ? (
+                  <p className="faint" style={{ padding: "24px 22px" }}>
+                    {dict.activity.noData}
+                  </p>
+                ) : (
+                  <>
+                    <ul className="apps cat-groups">
+                      {(appsExpanded ? dayCategoryGroups : dayCategoryGroups.slice(0, 8)).map((grp) => {
+                        const maxMs = Math.max(1, dayCategoryGroups[0]?.durationMs ?? 1);
+                        const barPct = Math.max(4, Math.round((grp.durationMs / maxMs) * 100));
+                        const sharePct = Math.round(grp.share * 100);
+                        const isOpen = expandedCatIds.includes(grp.categoryId);
+                        const canExpand = grp.apps.length > 0;
+                        return (
+                          <li key={grp.categoryId} className={`cat-group-li ${isOpen ? "open" : ""}`}>
+                            <button
+                              type="button"
+                              className="cat-row-btn"
+                              onClick={() => canExpand && toggleCatExpand(grp.categoryId)}
+                              aria-expanded={isOpen}
+                            >
+                              <CategoryBadge iconKey={grp.iconKey} color={grp.color} size={34} />
+                              <div className="app-main">
+                                <div className="app-top">
+                                  <span className="app-name">{grp.name}</span>
+                                  <span className="cat-meta-pill num">
+                                    {grp.apps.length} {dict.activity.appsCount} · {sharePct}%
+                                  </span>
+                                  {canExpand && (
+                                    <span className="cat-chev" aria-hidden="true">
+                                      {isOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="bar">
+                                  <i
+                                    style={{ width: `${barPct}%`, "--bc": grp.color } as React.CSSProperties}
+                                  />
+                                </div>
+                              </div>
+                              <span className="app-time">{fmtDuration(grp.durationMs, lang)}</span>
+                            </button>
+
+                            {isOpen && grp.apps.length > 0 && (
+                              <ul className="cat-subapps">
+                                {grp.apps.map((app) => {
+                                  const appMax = Math.max(1, grp.apps[0]?.duration_ms ?? 1);
+                                  const appBarPct = Math.max(5, Math.round((app.duration_ms / appMax) * 100));
+                                  const appColor = isLight
+                                    ? app.color_light || app.color
+                                    : app.color_dark || app.color;
+                                  return (
+                                    <li key={app.app_id} className="cat-subapp-row">
+                                      <AppIcon
+                                        appId={app.app_id}
+                                        name={app.app_name}
+                                        size={24}
+                                        useNative={mode === "live"}
+                                      />
+                                      <div className="app-main">
+                                        <div className="app-top">
+                                          <span className="app-name" style={{ fontSize: 13 }}>
+                                            {app.app_name}
+                                          </span>
+                                          <span className="app-dev" aria-hidden="true">
+                                            {app.platforms.map((pl, idx) => (
+                                              <PlatformIcon key={`${pl}-${idx}`} platform={pl} size={11} />
+                                            ))}
+                                          </span>
+                                        </div>
+                                        <div className="bar" style={{ height: 4 }}>
+                                          <i
+                                            style={{ width: `${appBarPct}%`, "--bc": appColor } as React.CSSProperties}
+                                          />
+                                        </div>
+                                      </div>
+                                      <span className="app-time" style={{ fontSize: 12.5 }}>
+                                        {fmtDuration(app.duration_ms, lang)}
+                                      </span>
+                                    </li>
+                                  );
+                                })}
+                              </ul>
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                    {dayCategoryGroups.length > 8 && (
+                      <div style={{ padding: "0 18px 14px", display: "flex", justifyContent: "center" }}>
+                        <button
+                          type="button"
+                          className="btn ghost"
+                          style={{ height: 30, fontSize: 12.5, width: "100%", justifyContent: "center" }}
+                          onClick={() => setAppsExpanded((v) => !v)}
+                        >
+                          {appsExpanded ? (
+                            <>
+                              <ChevronUp size={14} />
+                              <span>{dict.activity.showLess}</span>
+                            </>
+                          ) : (
+                            <>
+                              <ChevronDown size={14} />
+                              <span>
+                                {dict.activity.showAllApps} {dayCategoryGroups.length} {dict.activity.categoriesCount}
+                              </span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    )}
+                  </>
                 )}
-              </div>
-            </div>
-            {dayStats.apps.length === 0 ? (
-              <p className="faint" style={{ padding: "24px 22px" }}>
-                {dict.activity.noData}
-              </p>
+              </>
             ) : (
               <>
-                <ul className="apps">
-                  {(appsExpanded ? dayStats.apps : dayStats.apps.slice(0, 8)).map((app) => {
-                    const maxMs = Math.max(1, dayStats.apps[0]?.duration_ms ?? 1);
-                    const pct = Math.max(4, Math.round((app.duration_ms / maxMs) * 100));
-                    const barColor = isLight ? app.color_light || app.color : app.color_dark || app.color;
-                    return (
-                      <li key={app.app_id}>
-                        <AppIcon
-                          appId={app.app_id}
-                          name={app.app_name}
-                          size={34}
-                          useNative={mode === "live"}
-                        />
-                        <div className="app-main">
-                          <div className="app-top">
-                            <span className="app-name">{app.app_name}</span>
-                            <span className="app-dev" aria-hidden="true">
-                              {app.platforms.map((pl, idx) => (
-                                <PlatformIcon key={`${pl}-${idx}`} platform={pl} size={12} />
-                              ))}
-                            </span>
-                            <span className="app-cat">
-                              <i style={{ background: barColor }} />
-                              {app.category_name}
-                            </span>
-                          </div>
-                          <div className="bar">
-                            <i style={{ width: `${pct}%`, "--bc": barColor } as React.CSSProperties} />
-                          </div>
-                        </div>
-                        <span className="app-time">{fmtDuration(app.duration_ms, lang)}</span>
-                      </li>
-                    );
-                  })}
-                </ul>
-                {dayStats.apps.length > 8 && (
-                  <div style={{ padding: "0 18px 14px", display: "flex", justifyContent: "center" }}>
-                    <button
-                      type="button"
-                      className="btn ghost"
-                      style={{ height: 30, fontSize: 12.5, width: "100%", justifyContent: "center" }}
-                      onClick={() => setAppsExpanded((v) => !v)}
-                    >
-                      {appsExpanded ? (
-                        <>
-                          <ChevronUp size={14} />
-                          <span>{dict.activity.showLess}</span>
-                        </>
-                      ) : (
-                        <>
-                          <ChevronDown size={14} />
-                          <span>
-                            {dict.activity.showAllApps} {dayStats.apps.length} {dict.activity.appsCount}
-                          </span>
-                        </>
-                      )}
-                    </button>
+                <div className="panel-h" style={{ paddingBottom: 6 }}>
+                  <h2>{dict.activity.apps}</h2>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <span className="aside num">
+                      {dayStats.apps.length} {dict.activity.appsCount}
+                    </span>
+                    {dayStats.apps.length > 8 && (
+                      <button
+                        type="button"
+                        className="btn ghost"
+                        style={{ height: 26, padding: "0 8px", fontSize: 12 }}
+                        onClick={() => setAppsExpanded((v) => !v)}
+                      >
+                        <span>
+                          {appsExpanded
+                            ? dict.activity.showLess
+                            : `${dict.activity.showAllApps} (${dayStats.apps.length})`}
+                        </span>
+                        {appsExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                      </button>
+                    )}
                   </div>
+                </div>
+                {dayStats.apps.length === 0 ? (
+                  <p className="faint" style={{ padding: "24px 22px" }}>
+                    {dict.activity.noData}
+                  </p>
+                ) : (
+                  <>
+                    <ul className="apps">
+                      {(appsExpanded ? dayStats.apps : dayStats.apps.slice(0, 8)).map((app) => {
+                        const maxMs = Math.max(1, dayStats.apps[0]?.duration_ms ?? 1);
+                        const pct = Math.max(4, Math.round((app.duration_ms / maxMs) * 100));
+                        const barColor = isLight ? app.color_light || app.color : app.color_dark || app.color;
+                        return (
+                          <li key={app.app_id}>
+                            <AppIcon
+                              appId={app.app_id}
+                              name={app.app_name}
+                              size={34}
+                              useNative={mode === "live"}
+                            />
+                            <div className="app-main">
+                              <div className="app-top">
+                                <span className="app-name">{app.app_name}</span>
+                                <span className="app-dev" aria-hidden="true">
+                                  {app.platforms.map((pl, idx) => (
+                                    <PlatformIcon key={`${pl}-${idx}`} platform={pl} size={12} />
+                                  ))}
+                                </span>
+                                <span className="app-cat">
+                                  <i style={{ background: barColor }} />
+                                  {app.category_name}
+                                </span>
+                              </div>
+                              <div className="bar">
+                                <i style={{ width: `${pct}%`, "--bc": barColor } as React.CSSProperties} />
+                              </div>
+                            </div>
+                            <span className="app-time">{fmtDuration(app.duration_ms, lang)}</span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                    {dayStats.apps.length > 8 && (
+                      <div style={{ padding: "0 18px 14px", display: "flex", justifyContent: "center" }}>
+                        <button
+                          type="button"
+                          className="btn ghost"
+                          style={{ height: 30, fontSize: 12.5, width: "100%", justifyContent: "center" }}
+                          onClick={() => setAppsExpanded((v) => !v)}
+                        >
+                          {appsExpanded ? (
+                            <>
+                              <ChevronUp size={14} />
+                              <span>{dict.activity.showLess}</span>
+                            </>
+                          ) : (
+                            <>
+                              <ChevronDown size={14} />
+                              <span>
+                                {dict.activity.showAllApps} {dayStats.apps.length} {dict.activity.appsCount}
+                              </span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    )}
+                  </>
                 )}
               </>
             )}

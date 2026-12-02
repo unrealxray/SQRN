@@ -1,14 +1,16 @@
 package dev.sqrn.android.ui.settings
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,7 +42,9 @@ import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Laptop
 import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PauseCircleOutline
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
@@ -48,6 +52,7 @@ import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.SettingsBrightness
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -193,6 +198,39 @@ fun SettingsScreen(
     var showToken by remember { mutableStateOf(false) }
     var isSyncing by remember { mutableStateOf(false) }
 
+    val qrLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val scannedUrl = result.data?.getStringExtra(QrScannerActivity.EXTRA_SYNC_URL)?.trim().orEmpty()
+            val scannedToken = result.data?.getStringExtra(QrScannerActivity.EXTRA_SYNC_TOKEN)?.trim().orEmpty()
+            if (scannedUrl.isNotEmpty()) {
+                syncUrlInput = scannedUrl
+                syncTokenInput = scannedToken
+                lastObservedUrl = scannedUrl
+                lastObservedToken = scannedToken
+                scope.launch {
+                    isSyncing = true
+                    try {
+                        repo.updatePreferences {
+                            it.copy(syncServerUrl = scannedUrl, syncBearerToken = scannedToken)
+                        }
+                        val res = repo.syncNow()
+                        val msg = if (res.isSuccess) {
+                            t("Paired & synced with Desktop", "Подключено и синхронизировано с ПК")
+                        } else {
+                            res.exceptionOrNull()?.message
+                                ?: t("Saved from QR, sync failed", "Сохранено из QR, ошибка синхронизации")
+                        }
+                        snackbarHostState.showSnackbar(msg, duration = SnackbarDuration.Short)
+                    } finally {
+                        isSyncing = false
+                    }
+                }
+            }
+        }
+    }
+
     LaunchedEffect(prefs.syncServerUrl) {
         if (prefs.syncServerUrl != lastObservedUrl) {
             syncUrlInput = prefs.syncServerUrl
@@ -315,46 +353,62 @@ fun SettingsScreen(
 
             item(key = "settings_tabs") {
                 val sections = listOf(
-                    SettingsSection.GENERAL to t("General", "Общие"),
-                    SettingsSection.CATEGORIES to t("Categories", "Категории"),
-                    SettingsSection.PRIVACY to t("Privacy", "Приватность"),
-                    SettingsSection.SYNC to t("Sync", "Синхронизация"),
+                    Triple(SettingsSection.GENERAL, t("General", "Общие"), Icons.Rounded.Tune),
+                    Triple(SettingsSection.CATEGORIES, t("Categories", "Категории"), Icons.Rounded.Palette),
+                    Triple(SettingsSection.PRIVACY, t("Privacy", "Приватность"), Icons.Rounded.Security),
+                    Triple(SettingsSection.SYNC, t("Sync", "Синхронизация"), Icons.Rounded.Sync),
                 )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    sections.forEach { (section, label) ->
-                        val selected = activeSection == section
-                        Surface(
-                            onClick = { activeSection = section },
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (selected) {
-                                colors.brand.copy(alpha = if (colors.isDark) 0.22f else 0.14f)
-                            } else {
-                                colors.surface2
-                            },
-                            border = BorderStroke(
-                                width = if (selected) 1.5.dp else 1.dp,
-                                color = if (selected) colors.brand.copy(alpha = 0.65f) else colors.line,
-                            ),
-                            modifier = Modifier.heightIn(min = 44.dp),
+                    sections.chunked(2).forEach { rowItems ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Box(
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = if (selected) colors.brand else colors.ink2,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                )
+                            rowItems.forEach { (section, label, icon) ->
+                                val selected = activeSection == section
+                                Surface(
+                                    onClick = { activeSection = section },
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (selected) {
+                                        colors.brand.copy(alpha = if (colors.isDark) 0.22f else 0.14f)
+                                    } else {
+                                        colors.surface2
+                                    },
+                                    border = BorderStroke(
+                                        width = if (selected) 1.5.dp else 1.dp,
+                                        color = if (selected) colors.brand.copy(alpha = 0.65f) else colors.line,
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = icon,
+                                            contentDescription = null,
+                                            tint = if (selected) colors.brand else colors.ink2,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Spacer(Modifier.width(7.dp))
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                            color = if (selected) colors.brand else colors.ink2,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -497,16 +551,26 @@ fun SettingsScreen(
                                                     modifier = Modifier.size(20.dp),
                                                 )
                                             }
-                                            Column(modifier = Modifier.weight(1f)) {
+                                            Column(
+                                                modifier = Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(3.dp),
+                                            ) {
+                                                Text(
+                                                    text = device.name,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = colors.ink,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
                                                 Row(
                                                     verticalAlignment = Alignment.CenterVertically,
                                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                                 ) {
                                                     Text(
-                                                        text = device.name,
-                                                        style = MaterialTheme.typography.titleSmall,
-                                                        fontWeight = FontWeight.Medium,
-                                                        color = colors.ink,
+                                                        text = device.osVersion,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = colors.ink3,
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis,
                                                         modifier = Modifier.weight(1f, fill = false),
@@ -517,21 +581,16 @@ fun SettingsScreen(
                                                             shape = RoundedCornerShape(6.dp),
                                                         ) {
                                                             Text(
-                                                                text = t("This device", "Это устройство"),
+                                                                text = t("This device", "Текущее"),
                                                                 style = MaterialTheme.typography.labelSmall,
                                                                 color = colors.brand,
+                                                                maxLines = 1,
+                                                                softWrap = false,
                                                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                                                             )
                                                         }
                                                     }
                                                 }
-                                                Text(
-                                                    text = device.osVersion,
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = colors.ink3,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
                                             }
                                             Switch(
                                                 checked = device.visibleInStats,
@@ -1156,6 +1215,35 @@ fun SettingsScreen(
                                             color = colors.ink3,
                                         )
                                     }
+                                }
+
+                                FilledTonalButton(
+                                    onClick = {
+                                        val intent = Intent(context, QrScannerActivity::class.java).apply {
+                                            putExtra(QrScannerActivity.EXTRA_IS_RU, isRu)
+                                        }
+                                        qrLauncher.launch(intent)
+                                    },
+                                    enabled = !isSyncing,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 50.dp),
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = ButtonDefaults.filledTonalButtonColors(
+                                        containerColor = colors.brand.copy(alpha = if (colors.isDark) 0.20f else 0.14f),
+                                        contentColor = colors.brand,
+                                    ),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.QrCodeScanner,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = t("Scan QR from Desktop PC", "Сканировать QR с ПК"),
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
                                 }
 
                                 OutlinedTextField(

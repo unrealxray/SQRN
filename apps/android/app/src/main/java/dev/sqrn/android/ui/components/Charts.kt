@@ -94,6 +94,7 @@ fun DonutChartCanvas(
     totalMs: Long,
     lang: Language,
     isDark: Boolean,
+    showLegend: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalSqrnColors.current
@@ -291,8 +292,8 @@ fun DonutChartCanvas(
             }
         }
 
-        // Interactive legend rows
-        if (validSlices.isNotEmpty()) {
+        // Optional interactive legend rows (hidden on Day screen where unified list sits directly below)
+        if (showLegend && validSlices.isNotEmpty()) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(4.dp),

@@ -157,14 +157,17 @@ export async function bootstrapSqrn(): Promise<BootstrapPayload> {
       api_version: "1.0",
       tracking_paused: false,
       sync_connected: true,
+      sync_hub_running: true,
+      sync_hub_urls: ["http://192.168.1.42:47821"],
+      sync_hub_token: "sqrn_sync_demo_token_42",
       sync_latency_ms: 14,
       last_sync_utc_ms: Date.now(),
       clock_offset_ms: -12,
       clock_uncert_ms: 48,
       outbox_pending: 0,
-      sync_server_url: "https://sync.sqrn.local",
+      sync_server_url: "http://192.168.1.42:47821",
       local_api_url: API_BASE,
-      local_api_token: "sqrn_local_9f2a8c4e1b7d",
+      local_api_token: "sqrn_api_9f2a8c4e1b7d",
       current_app_id: "jetbrains.intellij",
       current_app_name: "IntelliJ IDEA",
       active_focus_session: null,
@@ -185,6 +188,25 @@ export async function bootstrapSqrn(): Promise<BootstrapPayload> {
     focusRules: DEMO_FOCUS_RULES,
     privacyRules: DEMO_PRIVACY_RULES,
   };
+}
+
+export interface SyncNowResult {
+  ok: boolean;
+  pushed_count?: number;
+  pulled_segments?: number;
+  latency_ms?: number;
+  error?: string;
+}
+
+export async function triggerSyncNow(mode: ConnectionMode): Promise<SyncNowResult> {
+  if (mode !== "live") {
+    return { ok: true, pushed_count: 0, pulled_segments: 0, latency_ms: 12 };
+  }
+  const res = await apiJson<SyncNowResult>("/api/v1/sync/now", {
+    method: "POST",
+    body: "{}",
+  });
+  return res ?? { ok: false, error: "Local API unreachable" };
 }
 
 export async function fetchDayStats(

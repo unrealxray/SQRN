@@ -3,9 +3,12 @@
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use sqrn_collector_win::{win32, CollectorConfig, CollectorEvent, WindowsCollector};
-use sqrn_core::{new_uuid_v4, SqrnStore};
+use sqrn_core::{new_uuid_v4, now_utc_ms, SqrnStore};
+use sqrn_sync_client::{SyncClient, SyncClientConfig};
+use sqrn_sync_server::{PushBatch, SqliteSyncStore, SyncAppState, SyncStore};
 use tauri::{
     image::Image,
     menu::{Menu, MenuItem},
@@ -167,11 +170,69 @@ fn close_nudge_target(app: AppHandle, state: State<'_, DesktopState>, _app_id: S
     }
 }
 
+fn get_or_create_token(store: &SqrnStore, key: &str, prefix: &str) -> String {
+    if let Ok(Some(existing)) = store.get_sync_state(key) {
+        let trimmed = existing.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_string();
+        }
+    }
+    let raw = new_uuid_v4().replace('-', "");
+    let token = format!("{prefix}{raw}");
+    let _ = store.set_sync_state(key, &token);
+    token
+}
+
+async fn seed_hub_from_local_store(
+    local_store: &SqrnStore,
+    hub_store: &SqliteSyncStore,
+    local_device_id: &str,
+) {
+    let now = now_utc_ms();
+    let lookback_start = now - 30_i64 * 86_400_000_i64;
+    let devices = local_store
+        .list_devices()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|d| d.device_id == local_device_id)
+        .collect();
+    let segments = local_store
+        .query_segments(lookback_start, now + 60_000)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|s| s.device_id == local_device_id)
+        .collect();
+    let categories = local_store.list_categories().unwrap_or_default();
+    let app_overrides = local_store.list_app_overrides().unwrap_or_default();
+    let privacy_rules = local_store.list_privacy_rules(true).unwrap_or_default();
+    let focus_rules = local_store.list_focus_rules(true).unwrap_or_default();
+
+    let batch = PushBatch {
+        device_id: local_device_id.to_string(),
+        devices,
+        segments,
+        categories,
+        app_overrides,
+        ui_preferences: Vec::new(),
+        privacy_rules,
+        focus_rules,
+    };
+
+    match hub_store.apply_push(batch).await {
+        Ok(res) => info!(
+            "SQRN Sync Hub seeded from local DB: accepted={} cursor={}",
+            res.accepted, res.latest_cursor
+        ),
+        Err(e) => warn!("SQRN Sync Hub initial seed failed: {e}"),
+    }
+}
+
 fn main() {
     tracing_subscriber::fmt()
         .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "sqrn_desktop=info,sqrn_collector_win=info,sqrn_api=info".into()),
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+                "sqrn_desktop=info,sqrn_collector_win=info,sqrn_api=info,sqrn_sync_server=info,sqrn_sync_client=info".into()
+            }),
         )
         .init();
 
@@ -193,9 +254,12 @@ fn main() {
             let _ = store.set_sync_state("local_device_id", &id);
             id
         });
+    let boot_id = new_uuid_v4();
+    let local_api_token = get_or_create_token(&store, "local_api_token", "sqrn_api_");
+    let sync_hub_token = get_or_create_token(&store, "sync_hub_token", "sqrn_sync_");
 
     let mut collector_cfg = CollectorConfig::default_for_local_pc(data_dir.join("icons"));
-    collector_cfg.device_id = device_id;
+    collector_cfg.device_id = device_id.clone();
 
     let collector =
         Arc::new(WindowsCollector::new(store.clone(), collector_cfg).expect("collector init failed"));
@@ -208,6 +272,10 @@ fn main() {
         pending_nudge_hwnd: Mutex::new(None),
     };
 
+    let sync_hub_db_path = data_dir.join("sync-hub.db");
+    let sync_device_id = device_id.clone();
+    let sync_boot_id = boot_id.clone();
+
     tauri::Builder::default()
         .manage(desktop_state)
         .invoke_handler(tauri::generate_handler![
@@ -217,23 +285,158 @@ fn main() {
             close_nudge_target
         ])
         .setup(move |app| {
-            // 1. Embedded loopback Personal REST API (127.0.0.1:47820)
+            let (sync_trigger_tx, mut sync_trigger_rx) = tokio::sync::mpsc::channel::<
+                tokio::sync::oneshot::Sender<Result<serde_json::Value, String>>,
+            >(16);
+
+            // 1. Embedded LAN/Tailscale Sync Hub (0.0.0.0:47821) + wakeup broadcast
+            let hub_store_opt = SqliteSyncStore::open(&sync_hub_db_path).ok().map(Arc::new);
+            let mut sync_hub_running = false;
+            let mut hub_wakeup_rx: Option<tokio::sync::broadcast::Receiver<u64>> = None;
+
+            if let Some(hub_store) = hub_store_opt {
+                let sync_addr: SocketAddr = "0.0.0.0:47821".parse().unwrap();
+                match std::net::TcpListener::bind(sync_addr) {
+                    Ok(std_listener) => {
+                        let _ = std_listener.set_nonblocking(true);
+                        let hub_state = SyncAppState::new(
+                            hub_store.clone(),
+                            Some(sync_hub_token.clone()),
+                        );
+                        hub_wakeup_rx = Some(hub_state.wakeup_tx.subscribe());
+                        sync_hub_running = true;
+
+                        let seed_local = store.clone();
+                        let seed_hub = hub_store.clone();
+                        let seed_dev = sync_device_id.clone();
+                        tauri::async_runtime::spawn(async move {
+                            seed_hub_from_local_store(&seed_local, &seed_hub, &seed_dev).await;
+                            match tokio::net::TcpListener::from_std(std_listener) {
+                                Ok(listener) => {
+                                    info!("SQRN embedded Sync Hub listening on http://0.0.0.0:47821");
+                                    let router = sqrn_sync_server::build_router(hub_state);
+                                    if let Err(e) = axum::serve(listener, router).await {
+                                        warn!("SQRN embedded Sync Hub stopped: {e}");
+                                    }
+                                }
+                                Err(e) => warn!("SQRN Sync Hub tokio listener error: {e}"),
+                            }
+                        });
+                    }
+                    Err(e) => {
+                        warn!("SQRN embedded Sync Hub port 47821 unavailable ({e})");
+                    }
+                }
+            }
+
+            // 2. Background SyncClient on PC (syncs with embedded hub or configured external server)
+            let sync_store = store.clone();
+            let sync_hub_tok = sync_hub_token.clone();
+            let sync_dev = sync_device_id.clone();
+            let sync_boot = sync_boot_id.clone();
+            tauri::async_runtime::spawn(async move {
+                // Brief pause so Sync Hub finishes seeding & starts accepting requests
+                tokio::time::sleep(Duration::from_millis(450)).await;
+
+                let run_cycle = || async {
+                    let custom_url = sync_store
+                        .get_preference("sync_server_url")
+                        .ok()
+                        .flatten()
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty());
+                    let custom_tok = sync_store
+                        .get_sync_state("sync_remote_token")
+                        .ok()
+                        .flatten()
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty());
+
+                    let (target_url, target_tok) = match custom_url {
+                        Some(url) if !url.contains("127.0.0.1:47821") => (url, custom_tok),
+                        _ => (
+                            "http://127.0.0.1:47821".to_string(),
+                            Some(sync_hub_tok.clone()),
+                        ),
+                    };
+
+                    let client = SyncClient::new(
+                        sync_store.clone(),
+                        SyncClientConfig {
+                            server_url: target_url,
+                            device_id: sync_dev.clone(),
+                            boot_id: sync_boot.clone(),
+                            auth_token: target_tok,
+                        },
+                    )
+                    .map_err(|e| e.to_string())?;
+
+                    let report = client.sync_once().await.map_err(|e| e.to_string())?;
+                    let _ = sync_store
+                        .set_sync_state("last_sync_latency_ms", &report.latency_ms.to_string());
+                    Ok::<serde_json::Value, String>(serde_json::json!({
+                        "ok": true,
+                        "pushed_count": report.pushed_count,
+                        "pulled_segments": report.pulled_segments,
+                        "latency_ms": report.latency_ms,
+                    }))
+                };
+
+                let _ = run_cycle().await;
+                let mut ticker = tokio::time::interval(Duration::from_secs(15));
+                loop {
+                    tokio::select! {
+                        _ = ticker.tick() => {
+                            let _ = run_cycle().await;
+                        }
+                        Some(reply_tx) = sync_trigger_rx.recv() => {
+                            let res = run_cycle().await;
+                            let _ = reply_tx.send(res);
+                        }
+                        res = async {
+                            match hub_wakeup_rx.as_mut() {
+                                Some(rx) => rx.recv().await.ok(),
+                                None => std::future::pending::<Option<u64>>().await,
+                            }
+                        } => {
+                            if res.is_some() {
+                                // Small debounce so multi-batch pushes settle cleanly
+                                tokio::time::sleep(Duration::from_millis(120)).await;
+                                let _ = run_cycle().await;
+                            }
+                        }
+                    }
+                }
+            });
+
+            // 3. Embedded loopback Personal REST API (127.0.0.1:47820)
             let api_store = store.clone();
+            let mut api_state = sqrn_api::ApiState::new(
+                api_store,
+                None,
+                "http://127.0.0.1:47820".into(),
+            );
+            api_state.display_local_token = Some(local_api_token.clone());
+            api_state.sync_hub_port = 47821;
+            api_state.sync_hub_token = Some(sync_hub_token.clone());
+            api_state.sync_hub_running = sync_hub_running;
+            api_state.sync_trigger = Some(sync_trigger_tx);
+
             tauri::async_runtime::spawn(async move {
                 let addr: SocketAddr = "127.0.0.1:47820".parse().unwrap();
                 info!("SQRN embedded Personal API listening on http://{addr}");
-                if let Err(e) = sqrn_api::serve_loopback(api_store, addr, None).await {
+                if let Err(e) = sqrn_api::serve_loopback_with_state(api_state, addr).await {
                     warn!("Embedded local API not bound ({e}) — continuing with external API or demo");
                 }
             });
 
-            // 2. Windows 11 Foreground/AFK/Blocking Collector
+            // 4. Windows 11 Foreground/AFK/Blocking Collector
             let coll_task = collector.clone();
             tauri::async_runtime::spawn(async move {
                 coll_task.run_loop(shutdown_rx).await;
             });
 
-            // 3. Soft Nudge event watcher -> opens always-on-top Nudge window
+            // 5. Soft Nudge event watcher -> opens always-on-top Nudge window
             let mut events_rx = collector.subscribe();
             let nudge_app = app.handle().clone();
             tauri::async_runtime::spawn(async move {

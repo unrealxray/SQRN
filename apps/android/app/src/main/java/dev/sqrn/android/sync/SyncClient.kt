@@ -28,6 +28,9 @@ data class DeviceRegisterPayload(
     val platform: String,
     val osVersion: String,
     val appVersion: String,
+    val visibleInStats: Boolean = true,
+    val lastSeenUtc: Long = System.currentTimeMillis(),
+    val createdUtc: Long = System.currentTimeMillis(),
     val clockOffsetMs: Long,
     val clockUncertMs: Long,
 )
@@ -67,30 +70,42 @@ class SyncClient(
             ?: return@withContext Result.failure(IllegalStateException("Sync server URL is blank"))
 
         runCatching {
-            val t0 = System.currentTimeMillis()
+            val t1 = System.currentTimeMillis()
             val body = executeRequest(
                 method = "GET",
                 fullUrl = "$base/v1/time",
                 bearerToken = bearerToken,
                 jsonBody = null,
             )
-            val t3 = System.currentTimeMillis()
+            val t4 = System.currentTimeMillis()
 
             val obj = JsonParser.parseString(body).asJsonObject
-            val serverUtcMs = obj.getLongOrNull("server_utc_ms")
-                ?: obj.getLongOrNull("utc_ms")
-                ?: obj.getLongOrNull("now_utc_ms")
-                ?: t3
-            val rtt = (t3 - t0).coerceAtLeast(0L)
-            val midpoint = t0 + rtt / 2L
-            val offsetMs = serverUtcMs - midpoint
-            val uncertMs = (rtt / 2L).coerceAtLeast(50L)
-
-            TimeSyncResult(
-                serverUtcMs = serverUtcMs,
-                clockOffsetMs = offsetMs,
-                clockUncertMs = uncertMs,
-            )
+            val t2 = obj.getLongOrNull("t2_server_recv_ms")
+            val t3 = obj.getLongOrNull("t3_server_send_ms")
+            if (t2 != null && t3 != null) {
+                val offsetMs = ((t2 - t1) + (t3 - t4)) / 2L
+                val rtt = ((t4 - t1) - (t3 - t2)).coerceAtLeast(0L)
+                val uncertMs = (rtt / 2L).coerceAtLeast(10L)
+                TimeSyncResult(
+                    serverUtcMs = t3,
+                    clockOffsetMs = offsetMs,
+                    clockUncertMs = uncertMs,
+                )
+            } else {
+                val serverUtcMs = obj.getLongOrNull("server_utc_ms")
+                    ?: obj.getLongOrNull("utc_ms")
+                    ?: obj.getLongOrNull("now_utc_ms")
+                    ?: t4
+                val rtt = (t4 - t1).coerceAtLeast(0L)
+                val midpoint = t1 + rtt / 2L
+                val offsetMs = serverUtcMs - midpoint
+                val uncertMs = (rtt / 2L).coerceAtLeast(50L)
+                TimeSyncResult(
+                    serverUtcMs = serverUtcMs,
+                    clockOffsetMs = offsetMs,
+                    clockUncertMs = uncertMs,
+                )
+            }
         }
     }
 
@@ -109,8 +124,11 @@ class SyncClient(
                 addProperty("platform", device.platform)
                 addProperty("os_version", device.osVersion)
                 addProperty("app_version", device.appVersion)
+                addProperty("visible_in_stats", device.visibleInStats)
+                addProperty("last_seen_utc", device.lastSeenUtc)
                 addProperty("clock_offset_ms", device.clockOffsetMs)
                 addProperty("clock_uncert_ms", device.clockUncertMs)
+                addProperty("created_utc", device.createdUtc)
             }
             executeRequest(
                 method = "POST",
@@ -135,23 +153,41 @@ class SyncClient(
         }
 
         runCatching {
+            val devicesArr = JsonArray()
+            val segmentsArr = JsonArray()
+            val categoriesArr = JsonArray()
+            val overridesArr = JsonArray()
+            val prefsArr = JsonArray()
+            val privacyArr = JsonArray()
+            val focusArr = JsonArray()
+
+            for (item in items) {
+                val parsed: JsonElement = try {
+                    JsonParser.parseString(item.payloadJson)
+                } catch (_: Throwable) {
+                    continue
+                }
+                if (!parsed.isJsonObject) continue
+                when (item.entityType.lowercase()) {
+                    "device" -> devicesArr.add(parsed)
+                    "activity_segment", "segment" -> segmentsArr.add(parsed)
+                    "category" -> categoriesArr.add(parsed)
+                    "app_override" -> overridesArr.add(parsed)
+                    "ui_preference" -> prefsArr.add(parsed)
+                    "privacy_rule" -> privacyArr.add(parsed)
+                    "focus_rule" -> focusArr.add(parsed)
+                }
+            }
+
             val root = JsonObject().apply {
                 addProperty("device_id", deviceId)
-                val arr = JsonArray()
-                for (item in items) {
-                    val itemObj = JsonObject().apply {
-                        addProperty("entity_type", item.entityType)
-                        addProperty("entity_id", item.entityId)
-                        val parsedPayload: JsonElement = try {
-                            JsonParser.parseString(item.payloadJson)
-                        } catch (_: Throwable) {
-                            JsonObject()
-                        }
-                        add("payload", parsedPayload)
-                    }
-                    arr.add(itemObj)
-                }
-                add("items", arr)
+                add("devices", devicesArr)
+                add("segments", segmentsArr)
+                add("categories", categoriesArr)
+                add("app_overrides", overridesArr)
+                add("ui_preferences", prefsArr)
+                add("privacy_rules", privacyArr)
+                add("focus_rules", focusArr)
             }
 
             val body = executeRequest(
@@ -166,7 +202,8 @@ class SyncClient(
             } else {
                 val respObj = JsonParser.parseString(body).asJsonObject
                 val accepted = respObj.getIntOrNull("accepted") ?: items.size
-                val cursor = respObj.getStringOrNull("cursor")
+                val cursor = respObj.getStringOrNull("latest_cursor")
+                    ?: respObj.getStringOrNull("cursor")
                     ?: respObj.getStringOrNull("next_cursor")
                 PushResult(accepted = accepted, serverCursor = cursor)
             }
@@ -181,12 +218,14 @@ class SyncClient(
         limit: Int = 500,
     ): Result<PullResult> = withContext(Dispatchers.IO) {
         val base = normalizeBaseUrl(serverUrl)
-            ?: return@withContext Result.success(PullResult(nextCursor = sinceCursor, hasMore = false, items = emptyList()))
+            ?: return@withContext Result.success(
+                PullResult(nextCursor = sinceCursor, hasMore = false, items = emptyList())
+            )
 
         runCatching {
-            val encodedCursor = URLEncoder.encode(sinceCursor, StandardCharsets.UTF_8.name())
+            val numericCursor = sinceCursor.trim().toLongOrNull()?.coerceAtLeast(0L) ?: 0L
             val encodedDevice = URLEncoder.encode(excludeDeviceId, StandardCharsets.UTF_8.name())
-            val url = "$base/v1/sync/pull?since_cursor=$encodedCursor&exclude_device=$encodedDevice&limit=$limit"
+            val url = "$base/v1/sync/pull?since_cursor=$numericCursor&exclude_device=$encodedDevice&limit=$limit"
 
             val body = executeRequest(
                 method = "GET",
@@ -196,20 +235,49 @@ class SyncClient(
             )
 
             if (body.isBlank()) {
-                return@runCatching PullResult(nextCursor = sinceCursor, hasMore = false, items = emptyList())
+                return@runCatching PullResult(
+                    nextCursor = numericCursor.toString(),
+                    hasMore = false,
+                    items = emptyList(),
+                )
             }
 
             val obj = JsonParser.parseString(body).asJsonObject
-            val nextCursor = obj.getStringOrNull("next_cursor")
-                ?: obj.getStringOrNull("cursor")
-                ?: sinceCursor
-            val hasMore = obj.getBooleanOrNull("has_more") ?: false
-            val arr = obj.getAsJsonArray("items")
-                ?: obj.getAsJsonArray("changes")
+            val nextCursor = obj.getStringOrNull("cursor")
+                ?: obj.getStringOrNull("next_cursor")
+                ?: numericCursor.toString()
 
             val parsedItems = ArrayList<SyncItemWire>()
-            if (arr != null) {
-                for (el in arr) {
+
+            // Canonical sqrn-sync-server grouped SyncDeltaPayload arrays
+            fun collectGroup(arrayKey: String, entityType: String, vararg idKeys: String) {
+                val groupArr = obj.getAsJsonArray(arrayKey) ?: return
+                for (el in groupArr) {
+                    if (!el.isJsonObject) continue
+                    val itemObj = el.asJsonObject
+                    val entityId = idKeys.firstNotNullOfOrNull { itemObj.getStringOrNull(it) } ?: ""
+                    parsedItems.add(
+                        SyncItemWire(
+                            entityType = entityType,
+                            entityId = entityId,
+                            payloadJson = gson.toJson(itemObj),
+                        )
+                    )
+                }
+            }
+
+            collectGroup("devices", "device", "device_id", "deviceId")
+            collectGroup("categories", "category", "category_id", "categoryId")
+            collectGroup("app_overrides", "app_override", "app_id", "appId")
+            collectGroup("ui_preferences", "ui_preference", "key")
+            collectGroup("privacy_rules", "privacy_rule", "rule_id", "ruleId")
+            collectGroup("focus_rules", "focus_rule", "rule_id", "ruleId")
+            collectGroup("segments", "activity_segment", "segment_id", "segmentId")
+
+            // Fallback generic items/changes array if talking to another compatible server
+            val legacyArr = obj.getAsJsonArray("items") ?: obj.getAsJsonArray("changes")
+            if (legacyArr != null) {
+                for (el in legacyArr) {
                     if (!el.isJsonObject) continue
                     val itemObj = el.asJsonObject
                     val entityType = itemObj.getStringOrNull("entity_type")
@@ -228,6 +296,8 @@ class SyncClient(
                     )
                 }
             }
+
+            val hasMore = obj.getBooleanOrNull("has_more") ?: (parsedItems.size >= limit)
 
             PullResult(
                 nextCursor = nextCursor,

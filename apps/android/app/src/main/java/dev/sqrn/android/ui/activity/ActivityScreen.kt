@@ -479,10 +479,13 @@ fun ActivityScreen(
                         )
                     }
 
-                    // Collapsible Apps list (Top-8 by default + Show all N / Collapse)
+                    // Unified breakdown list: Categories (with icon badges + inline app expand) OR Apps
                     item(key = "day_apps_section") {
-                        DayAppsSectionCard(
+                        DayUnifiedBreakdownCard(
+                            groupBy = prefs.dayGroupBy,
                             apps = stats.apps,
+                            slices = stats.donutSlices,
+                            categories = categories,
                             expanded = appsExpanded,
                             onToggleExpanded = { appsExpanded = !appsExpanded },
                             repo = repo,
@@ -1014,9 +1017,22 @@ private fun FactPillCard(
     }
 }
 
+private data class DayCategoryGroup(
+    val categoryId: String,
+    val name: String,
+    val iconKey: String,
+    val color: Color,
+    val durationMs: Long,
+    val share: Float,
+    val apps: List<AppUsageRow>,
+)
+
 @Composable
-private fun DayAppsSectionCard(
+private fun DayUnifiedBreakdownCard(
+    groupBy: GroupBy,
     apps: List<AppUsageRow>,
+    slices: List<DonutSlice>,
+    categories: List<CategoryModel>,
     expanded: Boolean,
     onToggleExpanded: () -> Unit,
     repo: SqrnRepository,
@@ -1024,9 +1040,72 @@ private fun DayAppsSectionCard(
     strings: SqrnStrings,
 ) {
     val palette = LocalSqrnColors.current
+    val isRu = lang == Language.RU
+    var expandedCatIds by remember(groupBy) { mutableStateOf<Set<String>>(emptySet()) }
+
+    val catMap = remember(categories) { categories.associateBy { it.categoryId } }
+
+    val categoryGroups = remember(apps, slices, catMap, palette.isDark, groupBy) {
+        val buckets = LinkedHashMap<String, MutableList<AppUsageRow>>()
+        for (app in apps) {
+            if (app.durationMs > 0L) {
+                buckets.getOrPut(app.categoryId) { mutableListOf() }.add(app)
+            }
+        }
+        val rawGroups = mutableListOf<DayCategoryGroup>()
+        for ((catId, catApps) in buckets) {
+            val cat = catMap[catId]
+            val first = catApps.first()
+            val dur = catApps.sumOf { it.durationMs }
+            val color = if (cat != null) {
+                cat.resolveColor(palette.isDark)
+            } else {
+                first.resolveColor(palette.isDark)
+            }
+            rawGroups.add(
+                DayCategoryGroup(
+                    categoryId = catId,
+                    name = cat?.name ?: first.categoryName,
+                    iconKey = cat?.iconKey?.ifBlank { "cat_none" } ?: "cat_none",
+                    color = color,
+                    durationMs = dur,
+                    share = 0f,
+                    apps = catApps.sortedByDescending { it.durationMs },
+                )
+            )
+        }
+        if (groupBy == GroupBy.CATEGORY) {
+            for (slice in slices) {
+                if (slice.durationMs > 0L && rawGroups.none { it.categoryId == slice.id }) {
+                    val cat = catMap[slice.id]
+                    rawGroups.add(
+                        DayCategoryGroup(
+                            categoryId = slice.id,
+                            name = cat?.name ?: slice.label,
+                            iconKey = cat?.iconKey?.ifBlank { null } ?: slice.iconKey ?: "cat_none",
+                            color = cat?.resolveColor(palette.isDark) ?: slice.resolveColor(palette.isDark),
+                            durationMs = slice.durationMs,
+                            share = slice.share,
+                            apps = emptyList(),
+                        )
+                    )
+                }
+            }
+        }
+        val totalMs = rawGroups.sumOf { it.durationMs }.coerceAtLeast(1L)
+        rawGroups
+            .sortedByDescending { it.durationMs }
+            .map { it.copy(share = it.durationMs.toFloat() / totalMs.toFloat()) }
+    }
+
     val visibleApps = remember(apps, expanded) {
         if (expanded) apps else apps.take(DEFAULT_COLLAPSED_APP_COUNT)
     }
+    val visibleCategories = remember(categoryGroups, expanded) {
+        if (expanded) categoryGroups else categoryGroups.take(DEFAULT_COLLAPSED_APP_COUNT)
+    }
+
+    val totalCount = if (groupBy == GroupBy.CATEGORY) categoryGroups.size else apps.size
 
     Surface(
         shape = RoundedCornerShape(20.dp),
@@ -1045,12 +1124,12 @@ private fun DayAppsSectionCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = strings.apps,
+                    text = if (groupBy == GroupBy.CATEGORY) strings.categories else strings.apps,
                     color = palette.ink,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
-                if (apps.isNotEmpty()) {
+                if (totalCount > 0) {
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(99.dp))
@@ -1058,7 +1137,7 @@ private fun DayAppsSectionCard(
                             .padding(horizontal = 9.dp, vertical = 3.dp),
                     ) {
                         Text(
-                            text = apps.size.toString(),
+                            text = totalCount.toString(),
                             color = palette.ink2,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -1068,13 +1147,70 @@ private fun DayAppsSectionCard(
                 }
             }
 
-            if (visibleApps.isEmpty()) {
+            if (totalCount == 0) {
                 Text(
                     text = strings.noDataHint,
                     color = palette.ink3,
                     fontSize = 13.sp,
                     modifier = Modifier.padding(vertical = 8.dp),
                 )
+            } else if (groupBy == GroupBy.CATEGORY) {
+                val maxCatMs = categoryGroups.firstOrNull()?.durationMs?.coerceAtLeast(1L) ?: 1L
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    visibleCategories.forEachIndexed { idx, grp ->
+                        val isCatOpen = grp.categoryId in expandedCatIds
+                        CategoryGroupListItem(
+                            group = grp,
+                            barFraction = (grp.durationMs.toFloat() / maxCatMs.toFloat()).coerceIn(0.03f, 1f),
+                            expanded = isCatOpen,
+                            isRu = isRu,
+                            repo = repo,
+                            lang = lang,
+                            onToggle = {
+                                if (grp.apps.isNotEmpty()) {
+                                    expandedCatIds = if (isCatOpen) {
+                                        expandedCatIds - grp.categoryId
+                                    } else {
+                                        expandedCatIds + grp.categoryId
+                                    }
+                                }
+                            },
+                        )
+                        if (idx < visibleCategories.lastIndex) {
+                            HorizontalDivider(
+                                color = palette.line,
+                                thickness = 0.75.dp,
+                                modifier = Modifier.padding(start = 52.dp),
+                            )
+                        }
+                    }
+                }
+
+                if (categoryGroups.size > DEFAULT_COLLAPSED_APP_COUNT) {
+                    FilledTonalButton(
+                        onClick = onToggleExpanded,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp)
+                            .heightIn(min = 48.dp),
+                    ) {
+                        Text(
+                            text = if (expanded) {
+                                strings.collapse
+                            } else {
+                                "${strings.showAll} (${categoryGroups.size})"
+                            },
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Icon(
+                            imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     visibleApps.forEachIndexed { idx, app ->
@@ -1116,6 +1252,195 @@ private fun DayAppsSectionCard(
                             contentDescription = null,
                             modifier = Modifier.size(18.dp),
                         )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CategoryGroupListItem(
+    group: DayCategoryGroup,
+    barFraction: Float,
+    expanded: Boolean,
+    isRu: Boolean,
+    repo: SqrnRepository,
+    lang: Language,
+    onToggle: () -> Unit,
+) {
+    val palette = LocalSqrnColors.current
+    val sharePct = (group.share * 100f).roundToInt()
+    val canExpand = group.apps.isNotEmpty()
+    val appsLabel = if (isRu) "${group.apps.size} прил." else "${group.apps.size} apps"
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(enabled = canExpand, role = Role.Button, onClick = onToggle)
+                .padding(vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            CategoryBadge(
+                iconKey = group.iconKey,
+                color = group.color,
+                size = 40.dp,
+            )
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = group.name,
+                        color = palette.ink,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = fmtDuration(group.durationMs, lang),
+                        color = palette.ink,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = appsLabel,
+                            color = palette.ink2,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                        )
+                        if (canExpand) {
+                            Icon(
+                                imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                contentDescription = null,
+                                tint = palette.ink3,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                    Text(
+                        text = "$sharePct%",
+                        color = palette.ink3,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.5.dp)
+                        .clip(RoundedCornerShape(99.dp))
+                        .background(palette.surface3),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(barFraction)
+                            .height(3.5.dp)
+                            .clip(RoundedCornerShape(99.dp))
+                            .background(group.color),
+                    )
+                }
+            }
+        }
+
+        if (expanded && group.apps.isNotEmpty()) {
+            val maxSubMs = group.apps.first().durationMs.coerceAtLeast(1L)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 18.dp, bottom = 8.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(palette.surface2.copy(alpha = 0.65f))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                group.apps.forEach { app ->
+                    val appAccent = app.resolveColor(palette.isDark)
+                    val appFrac = (app.durationMs.toFloat() / maxSubMs.toFloat()).coerceIn(0.04f, 1f)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        AppIconImage(
+                            appId = app.appId,
+                            packageName = app.packageName,
+                            appName = app.appName,
+                            appInfoCache = repo.appInfoCache,
+                            size = 28.dp,
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = app.appName,
+                                    color = palette.ink,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = fmtDuration(app.durationMs, lang),
+                                    color = palette.ink2,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    style = TextStyle(fontFeatureSettings = "tnum"),
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(3.dp)
+                                    .clip(RoundedCornerShape(99.dp))
+                                    .background(palette.surface3),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(appFrac)
+                                        .height(3.dp)
+                                        .clip(RoundedCornerShape(99.dp))
+                                        .background(appAccent),
+                                )
+                            }
+                        }
                     }
                 }
             }

@@ -237,6 +237,9 @@ export interface DaemonStatus {
   api_version: string;
   tracking_paused: boolean;
   sync_connected: boolean;
+  sync_hub_running?: boolean;
+  sync_hub_urls?: string[];
+  sync_hub_token?: string;
   sync_latency_ms: number | null;
   last_sync_utc_ms: number | null;
   clock_offset_ms: number;
