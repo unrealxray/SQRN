@@ -168,14 +168,17 @@ class SyncClient(
                     continue
                 }
                 if (!parsed.isJsonObject) continue
-                when (item.entityType.lowercase()) {
-                    "device" -> devicesArr.add(parsed)
-                    "activity_segment", "segment" -> segmentsArr.add(parsed)
-                    "category" -> categoriesArr.add(parsed)
-                    "app_override" -> overridesArr.add(parsed)
-                    "ui_preference" -> prefsArr.add(parsed)
-                    "privacy_rule" -> privacyArr.add(parsed)
-                    "focus_rule" -> focusArr.add(parsed)
+                val obj = parsed.asJsonObject
+                val normalizedType = item.entityType.lowercase()
+                sanitizeOutboxObject(normalizedType, obj)
+                when (normalizedType) {
+                    "device" -> devicesArr.add(obj)
+                    "activity_segment", "segment" -> segmentsArr.add(obj)
+                    "category" -> categoriesArr.add(obj)
+                    "app_override" -> overridesArr.add(obj)
+                    "ui_preference" -> prefsArr.add(obj)
+                    "privacy_rule" -> privacyArr.add(obj)
+                    "focus_rule" -> focusArr.add(obj)
                 }
             }
 
@@ -304,6 +307,84 @@ class SyncClient(
                 hasMore = hasMore,
                 items = parsedItems,
             )
+        }
+    }
+
+    private fun sanitizeOutboxObject(entityType: String, obj: JsonObject) {
+        when (entityType) {
+            "activity_segment", "segment" -> {
+                if (!obj.has("confidence_flags") || obj.get("confidence_flags").isJsonNull) {
+                    obj.addProperty("confidence_flags", 2)
+                }
+                if (!obj.has("is_mirror_hint") || obj.get("is_mirror_hint").isJsonNull) {
+                    obj.addProperty("is_mirror_hint", false)
+                }
+                if (!obj.has("confidence_score") || obj.get("confidence_score").isJsonNull) {
+                    obj.addProperty("confidence_score", 1.0)
+                }
+                if (!obj.has("activity_state") || obj.get("activity_state").isJsonNull) {
+                    obj.addProperty("activity_state", "active")
+                }
+                if (!obj.has("privacy_mode") || obj.get("privacy_mode").isJsonNull) {
+                    obj.addProperty("privacy_mode", "visible")
+                }
+                if (!obj.has("source_kind") || obj.get("source_kind").isJsonNull) {
+                    obj.addProperty("source_kind", "android_usage_events")
+                }
+            }
+
+            "device" -> {
+                val now = System.currentTimeMillis()
+                if (!obj.has("last_seen_utc")) {
+                    val v = obj.getLongOrNull("last_seen_utc_ms") ?: now
+                    obj.addProperty("last_seen_utc", v)
+                }
+                if (!obj.has("created_utc")) {
+                    val v = obj.getLongOrNull("created_utc_ms") ?: now
+                    obj.addProperty("created_utc", v)
+                }
+                if (!obj.has("visible_in_stats")) {
+                    obj.addProperty("visible_in_stats", true)
+                }
+            }
+
+            "focus_rule" -> {
+                if (!obj.has("target_apps")) {
+                    val raw = obj.getStringOrNull("target_apps_json") ?: "[]"
+                    val parsed = runCatching { JsonParser.parseString(raw) }
+                        .getOrNull()
+                        ?.takeIf { it.isJsonArray }
+                        ?: JsonArray()
+                    obj.add("target_apps", parsed)
+                    obj.remove("target_apps_json")
+                }
+                if (!obj.has("condition")) {
+                    val raw = obj.getStringOrNull("condition_json")
+                        ?: """{"type":"daily_limit","max_minutes":60}"""
+                    val parsed = runCatching { JsonParser.parseString(raw) }
+                        .getOrNull()
+                        ?.takeIf { it.isJsonObject }
+                        ?: JsonParser.parseString("""{"type":"daily_limit","max_minutes":60}""")
+                    obj.add("condition", parsed)
+                    obj.remove("condition_json")
+                }
+            }
+
+            "privacy_rule" -> {
+                if (!obj.has("schedule") && obj.has("schedule_json")) {
+                    val raw = obj.getStringOrNull("schedule_json")
+                    if (!raw.isNullOrBlank()) {
+                        runCatching { JsonParser.parseString(raw) }
+                            .getOrNull()
+                            ?.takeIf { it.isJsonObject }
+                            ?.let { obj.add("schedule", it) }
+                    }
+                    obj.remove("schedule_json")
+                }
+                if (!obj.has("mask_title_only")) {
+                    obj.addProperty("mask_title_only", false)
+                }
+            }
         }
     }
 

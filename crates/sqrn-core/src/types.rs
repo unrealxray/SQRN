@@ -431,12 +431,18 @@ pub struct ActivitySegment {
     pub window_title: Option<String>,
     pub category: String,
     pub privacy_mode: PrivacyMode,
+    #[serde(default = "default_confidence_score")]
     pub confidence_score: f64,
+    #[serde(default)]
     pub confidence_flags: ConfidenceFlags,
     pub source_kind: SourceKind,
     #[serde(default)]
     pub is_mirror_hint: bool,
     pub updated_utc_ms: UtcMs,
+}
+
+fn default_confidence_score() -> f64 {
+    1.0
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
