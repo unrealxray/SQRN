@@ -9,6 +9,15 @@ dist/
 .vite/
 *.local
 
+# Android / Gradle
+.gradle/
+**/build/
+apps/android/local.properties
+*.apk
+*.aab
+*.jks
+*.keystore
+
 # SQLite local runtime databases
 *.db
 *.db-wal

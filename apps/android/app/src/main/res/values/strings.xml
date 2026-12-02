@@ -1,0 +1,11 @@
+<resources>
+    <string name="app_name">SQRN</string>
+    <string name="widget_top3_label">SQRN · Top 3 (2×2)</string>
+    <string name="widget_top3_desc">Today’s total screen time and Top 3 apps. Configure opacity and color here in the widget menu.</string>
+    <string name="widget_top3_config_title">Configure Top 3 Widget</string>
+    <string name="widget_donut_label">SQRN · Donut Chart</string>
+    <string name="widget_donut_desc">Resizable screen-time donut chart synced with your app settings and custom colors.</string>
+    <string name="qs_tile_focus_label">SQRN Focus</string>
+    <string name="accessibility_service_label">SQRN Focus Helper</string>
+    <string name="accessibility_service_desc">Detects foreground app switches for instant user-space Soft Nudge and Hard Block rules. Never reads text, screens, or passwords.</string>
+</resources>
