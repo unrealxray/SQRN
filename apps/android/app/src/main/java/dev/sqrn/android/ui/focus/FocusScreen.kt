@@ -1,6 +1,5 @@
 package dev.sqrn.android.ui.focus
 
-import android.os.Build
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -46,13 +45,11 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Timer
-import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -103,7 +100,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.sqrn.android.collector.FocusEnforcerService
-import dev.sqrn.android.collector.SqrnFocusTileService
 import dev.sqrn.android.data.model.AppOverrideModel
 import dev.sqrn.android.data.model.CategoryModel
 import dev.sqrn.android.data.model.DailyScheduleWindow
@@ -266,27 +262,6 @@ fun FocusScreen(
                         scope.launch {
                             repo.stopFocusSession()
                             FocusEnforcerService.syncState(context)
-                        }
-                    },
-                    onAddQuickSettingsTile = {
-                        SqrnFocusTileService.requestAddTileToShade(context) { added ->
-                            scope.launch {
-                                val msg = when {
-                                    added -> t(
-                                        "SQRN Focus tile is ready in Quick Settings",
-                                        "Плитка SQRN Фокус добавлена в шторку",
-                                    )
-                                    Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU -> t(
-                                        "Edit Quick Settings shade to add SQRN Focus",
-                                        "Добавьте плитку SQRN Фокус через редактирование шторки",
-                                    )
-                                    else -> t(
-                                        "Tile request dismissed — add anytime from Quick Settings edit",
-                                        "Запрос отклонён — плитку можно добавить вручную в шторке",
-                                    )
-                                }
-                                snackbarHostState.showSnackbar(msg, duration = SnackbarDuration.Short)
-                            }
                         }
                     },
                 )
@@ -460,7 +435,6 @@ private fun FocusSessionCard(
     onSelectDuration: (Int) -> Unit,
     onStartSession: (Int) -> Unit,
     onStopSession: () -> Unit,
-    onAddQuickSettingsTile: () -> Unit,
 ) {
     val colors = LocalSqrnColors.current
     val isRu = language == Language.RU
@@ -500,7 +474,7 @@ private fun FocusSessionCard(
     val timerDisplay: String
     val progressFraction: Float?
 
-    if (isActive && activeSession != null) {
+    if (activeSession != null && activeSession.active) {
         val effectiveNow = maxOf(nowMs, activeSession.startedUtcMs)
         val plannedEnd = activeSession.plannedEndUtcMs
         if (plannedEnd != null) {
@@ -713,31 +687,6 @@ private fun FocusSessionCard(
                     },
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
-                )
-            }
-
-            FilledTonalButton(
-                onClick = onAddQuickSettingsTile,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp),
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.filledTonalButtonColors(
-                    containerColor = colors.surface2,
-                    contentColor = colors.ink,
-                ),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Widgets,
-                    contentDescription = null,
-                    tint = colors.brand,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = t("Add to Quick Settings", "Добавить в шторку"),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Medium,
                 )
             }
         }

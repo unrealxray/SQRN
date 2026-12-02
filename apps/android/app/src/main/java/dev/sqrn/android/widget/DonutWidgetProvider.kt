@@ -79,9 +79,16 @@ class DonutWidgetProvider : AppWidgetProvider() {
         }
     }
 
+    override fun onDeleted(context: Context, appWidgetIds: IntArray) {
+        val appContext = context.applicationContext
+        appWidgetIds.forEach { widgetId ->
+            DonutWidgetPrefs.delete(appContext, widgetId)
+        }
+    }
+
     companion object {
-        private const val DEFAULT_WIDTH_DP = 180
-        private const val DEFAULT_HEIGHT_DP = 180
+        private const val DEFAULT_WIDTH_DP = 320
+        private const val DEFAULT_HEIGHT_DP = 170
         private const val REQUEST_CODE_OFFSET = 20_000
 
         suspend fun updateSingleWidget(context: Context, appWidgetId: Int) {
@@ -111,12 +118,14 @@ class DonutWidgetProvider : AppWidgetProvider() {
             prefs: UiPreferencesModel,
         ) {
             val (widthPx, heightPx) = resolveWidgetSizePx(context, options)
+            val widgetStyle = DonutWidgetPrefs.load(context, appWidgetId)
             val bitmap = DonutBitmapRenderer.renderDonutWidgetBitmap(
                 context = context,
                 widthPx = widthPx,
                 heightPx = heightPx,
                 dayStats = dayStats,
                 prefs = prefs,
+                widgetStyle = widgetStyle,
             )
 
             val launchIntent = Intent(context, MainActivity::class.java).apply {

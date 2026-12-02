@@ -4,7 +4,8 @@
     <string name="widget_top3_desc">Общее экранное время за сегодня и топ-3 приложения. Прозрачность и цвет настраиваются в меню виджета.</string>
     <string name="widget_top3_config_title">Настройка виджета Топ-3</string>
     <string name="widget_donut_label">SQRN · Диаграмма</string>
-    <string name="widget_donut_desc">Ресайз-виджет кольцевой диаграммы, синхронизированный с настройками и цветами приложения.</string>
+    <string name="widget_donut_desc">Ресайз-виджет кольцевой диаграммы. Группировка, прозрачность и цвет настраиваются в меню виджета.</string>
+    <string name="widget_donut_config_title">Настройка виджета Диаграммы</string>
     <string name="qs_tile_focus_label">SQRN Фокус</string>
     <string name="accessibility_service_label">SQRN Помощник Фокуса</string>
     <string name="accessibility_service_desc">Отслеживает переключение приложений для мгновенного Soft Nudge и Hard Block. Не читает текст, экран и пароли.</string>

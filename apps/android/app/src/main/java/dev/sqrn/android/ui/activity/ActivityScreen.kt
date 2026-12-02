@@ -7,9 +7,11 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -467,10 +469,11 @@ fun ActivityScreen(
                         }
                     }
 
-                    // 3 Fact Pills: Device time · Overlap · vs 14d avg
+                    // Fact cards: Screen time · (Overlap when 2+ devices) · Daily average
                     item(key = "day_fact_pills") {
                         DayFactPillsRow(
                             stats = stats,
+                            deviceCount = devices.size,
                             lang = lang,
                             strings = s,
                         )
@@ -901,21 +904,25 @@ private fun DeviceFilterRow(
 @Composable
 private fun DayFactPillsRow(
     stats: DayStats,
+    deviceCount: Int,
     lang: Language,
     strings: SqrnStrings,
 ) {
     val palette = LocalSqrnColors.current
     val totalDeviceMs = remember(stats.deviceTimeMs) { stats.deviceTimeMs.values.sum() }
+    val showOverlap = deviceCount >= 2 || stats.overlapMs > 0L
 
     val avgDeltaText: String
-    val avgDeltaSub: String?
     val avgDeltaColor: Color
     val avg14 = stats.avg14dMs
     val delta14 = stats.deltaVs14dMs
     if (avg14 != null && avg14 > 0L && delta14 != null) {
         val pct = ((delta14.toDouble() / avg14.toDouble()) * 100.0).roundToInt()
-        avgDeltaText = if (pct >= 0) "+$pct%" else "$pct%"
-        avgDeltaSub = if (delta14 >= 0L) strings.aboveAvg else strings.belowAvg
+        avgDeltaText = when {
+            pct == 0 -> if (lang == Language.RU) "Как обычно" else "On average"
+            pct > 0 -> "+$pct% ${strings.aboveAvg}"
+            else -> "−${-pct}% ${strings.belowAvg}"
+        }
         avgDeltaColor = when {
             pct >= 12 -> palette.warn
             pct <= -10 -> palette.ok
@@ -923,34 +930,45 @@ private fun DayFactPillsRow(
         }
     } else {
         avgDeltaText = "—"
-        avgDeltaSub = null
         avgDeltaColor = palette.ink3
     }
 
+    val valueFontSizeSp = if (showOverlap) 14.sp else 16.sp
+
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Min),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         FactPillCard(
-            label = strings.deviceTime,
-            value = fmtDuration(totalDeviceMs, lang),
-            subtitle = null,
+            label = if (showOverlap) strings.deviceTime else strings.screenTime,
+            value = fmtDuration(if (showOverlap) totalDeviceMs else stats.uniqueActiveMs, lang),
             valueColor = palette.ink,
-            modifier = Modifier.weight(1f),
+            valueFontSize = valueFontSizeSp,
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight(),
         )
-        FactPillCard(
-            label = strings.overlap,
-            value = fmtDuration(stats.overlapMs, lang),
-            subtitle = null,
-            valueColor = if (stats.overlapMs > 0L) palette.brand else palette.ink2,
-            modifier = Modifier.weight(1f),
-        )
+        if (showOverlap) {
+            FactPillCard(
+                label = strings.overlap,
+                value = fmtDuration(stats.overlapMs, lang),
+                valueColor = if (stats.overlapMs > 0L) palette.brand else palette.ink2,
+                valueFontSize = valueFontSizeSp,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+            )
+        }
         FactPillCard(
             label = strings.vsAvg14d,
             value = avgDeltaText,
-            subtitle = avgDeltaSub,
             valueColor = avgDeltaColor,
-            modifier = Modifier.weight(1f),
+            valueFontSize = valueFontSizeSp,
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight(),
         )
     }
 }
@@ -959,8 +977,8 @@ private fun DayFactPillsRow(
 private fun FactPillCard(
     label: String,
     value: String,
-    subtitle: String?,
     valueColor: Color,
+    valueFontSize: androidx.compose.ui.unit.TextUnit = 16.sp,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalSqrnColors.current
@@ -970,13 +988,15 @@ private fun FactPillCard(
         modifier = modifier.border(1.dp, palette.line, RoundedCornerShape(16.dp)),
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 11.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
         ) {
             Text(
                 text = label,
                 color = palette.ink3,
-                fontSize = 11.sp,
+                fontSize = 11.5.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -984,21 +1004,12 @@ private fun FactPillCard(
             Text(
                 text = value,
                 color = valueColor,
-                fontSize = 16.sp,
+                fontSize = valueFontSize,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 style = TextStyle(fontFeatureSettings = "tnum"),
             )
-            if (subtitle != null) {
-                Text(
-                    text = subtitle,
-                    color = palette.ink3,
-                    fontSize = 11.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
         }
     }
 }
@@ -1228,26 +1239,30 @@ private fun WeekSummaryHeaderCard(
     val palette = LocalSqrnColors.current
     val deltaPct = stats.deltaVsPrevWeekPct
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Min),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         FactPillCard(
             label = strings.total,
             value = fmtDuration(stats.totalUniqueActiveMs, lang),
-            subtitle = null,
             valueColor = palette.ink,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight(),
         )
         FactPillCard(
             label = "${strings.avgShort} ${strings.perDay}",
             value = fmtDuration(stats.dailyAvgMs, lang),
-            subtitle = null,
             valueColor = palette.brand,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight(),
         )
         val deltaVal = if (deltaPct != null) {
             val rounded = deltaPct.roundToInt()
-            if (rounded >= 0) "+$rounded%" else "$rounded%"
+            if (rounded >= 0) "+$rounded%" else "−${-rounded}%"
         } else {
             "—"
         }
@@ -1260,9 +1275,10 @@ private fun WeekSummaryHeaderCard(
         FactPillCard(
             label = strings.vsPrevWeek,
             value = deltaVal,
-            subtitle = null,
             valueColor = deltaColor,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight(),
         )
     }
 }
@@ -1275,29 +1291,34 @@ private fun MonthSummaryRow(
 ) {
     val palette = LocalSqrnColors.current
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Min),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         FactPillCard(
             label = strings.total,
             value = fmtDuration(stats.totalUniqueActiveMs, lang),
-            subtitle = null,
             valueColor = palette.ink,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight(),
         )
         FactPillCard(
             label = "${strings.avgShort} ${strings.perDay}",
             value = fmtDuration(stats.dailyAvgMs, lang),
-            subtitle = null,
             valueColor = palette.brand,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight(),
         )
         FactPillCard(
             label = strings.activeDays,
             value = stats.activeDays.toString(),
-            subtitle = null,
             valueColor = palette.ok,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight(),
         )
     }
 }

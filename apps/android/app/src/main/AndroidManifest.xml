@@ -52,6 +52,17 @@
             </intent-filter>
         </activity>
 
+        <!-- Native Android Widget Menu config for Donut Chart Widget -->
+        <activity
+            android:name=".widget.DonutWidgetConfigActivity"
+            android:exported="true"
+            android:label="@string/widget_donut_config_title"
+            android:theme="@style/Theme.SQRN">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+
         <!-- Widget 1: 2x2 Top-3 Apps + Total Hours -->
         <receiver
             android:name=".widget.Top3WidgetProvider"

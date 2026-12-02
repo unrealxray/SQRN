@@ -292,6 +292,7 @@ object DonutBitmapRenderer {
         heightPx: Int,
         dayStats: DayStats,
         prefs: UiPreferencesModel,
+        widgetStyle: DonutWidgetStyle = DonutWidgetStyle(),
     ): Bitmap {
         val (w, h) = clampForRemoteViews(widthPx, heightPx)
         val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -303,64 +304,107 @@ object DonutBitmapRenderer {
         val minDim = min(w, h).toFloat()
         val s = (minDim / 164f).coerceIn(0.65f * dp, 1.55f * dp)
 
-        val isDark = isDarkTheme(context, prefs.theme)
+        val opacity = widgetStyle.opacity.coerceIn(0f, 1f)
+        val baseBgColor = Top3WidgetPrefs.parseColorSafe(widgetStyle.bgColorHex)
+        val bgLuminance = relativeLuminance(baseBgColor)
+        val isAppDark = isDarkTheme(context, prefs.theme)
         val isRu = prefs.language == Language.RU
         val aspect = w.toFloat() / h.toFloat()
         val isWide = aspect >= 1.35f
 
-        val cardBg = if (isDark) Color.parseColor("#13151B") else Color.parseColor("#F8F9FC")
-        val borderColor = if (isDark) Color.argb(36, 255, 255, 255) else Color.parseColor("#E1E6F0")
-        val primaryInk = if (isDark) Color.parseColor("#F5F7FC") else Color.parseColor("#11131A")
-        val secondaryInk = if (isDark) Color.parseColor("#9AA3B8") else Color.parseColor("#5B6376")
-        val trackColor = if (isDark) Color.parseColor("#1F2432") else Color.parseColor("#E6EAF3")
-        val innerRimColor = if (isDark) Color.argb(26, 255, 255, 255) else Color.argb(22, 17, 19, 26)
-        val pillBg = if (isDark) Color.parseColor("#1D212D") else Color.parseColor("#ECEFF6")
+        val useLightInk = if (widgetStyle.autoContrast) {
+            opacity < 0.22f || bgLuminance <= 0.36
+        } else {
+            isAppDark
+        }
+        val addTextShadow = opacity < 0.25f
+
+        val primaryInk = if (useLightInk) Color.parseColor("#F5F7FC") else Color.parseColor("#11131A")
+        val secondaryInk = if (useLightInk) Color.parseColor("#A1AAC0") else Color.parseColor("#545C6E")
+        val trackColor = if (useLightInk) {
+            withAlpha(Color.parseColor("#2A3042"), if (opacity < 0.25f) 140 else 255)
+        } else {
+            withAlpha(Color.parseColor("#DCE2EE"), if (opacity < 0.25f) 160 else 255)
+        }
+        val innerRimColor = if (useLightInk) Color.argb(28, 255, 255, 255) else Color.argb(24, 17, 19, 26)
+        val pillBg = if (useLightInk) {
+            Color.argb(if (opacity < 0.25f) 90 else 44, 255, 255, 255)
+        } else {
+            Color.argb(if (opacity < 0.25f) 90 else 26, 17, 19, 26)
+        }
+        val shadowColor = if (useLightInk) Color.argb(150, 0, 0, 0) else Color.argb(95, 255, 255, 255)
 
         val cardRect = RectF(1f, 1f, w - 1f, h - 1f)
         val cornerRadius = min(24f * dp, minDim * 0.22f)
 
-        // Smoked Obsidian Jewel / Crisp Light card
-        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-            color = cardBg
-        }
-        canvas.drawRoundRect(cardRect, cornerRadius, cornerRadius, bgPaint)
-
-        if (isDark) {
-            val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        // Glass card background + subtle ambient glow + glass sheen + hairline border
+        if (opacity >= 0.03f) {
+            val fillAlpha = (opacity * 255f).roundToInt().coerceIn(0, 255)
+            val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.FILL
-                shader = RadialGradient(
-                    if (isWide) w * 0.26f else w * 0.5f,
-                    h * 0.54f,
-                    minDim * 0.72f,
-                    Color.argb(38, 124, 108, 246),
-                    Color.TRANSPARENT,
-                    Shader.TileMode.CLAMP,
-                )
+                color = withAlpha(baseBgColor, fillAlpha)
             }
-            canvas.save()
+            canvas.drawRoundRect(cardRect, cornerRadius, cornerRadius, bgPaint)
+
             val clipPath = Path().apply {
                 addRoundRect(cardRect, cornerRadius, cornerRadius, Path.Direction.CW)
             }
-            canvas.clipPath(clipPath)
-            canvas.drawRect(cardRect, glowPaint)
-            canvas.restore()
+
+            if (bgLuminance <= 0.36 && opacity >= 0.12f) {
+                val glowAlpha = (36f * opacity).roundToInt().coerceIn(0, 42)
+                val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.FILL
+                    shader = RadialGradient(
+                        if (isWide) w * 0.26f else w * 0.5f,
+                        h * 0.54f,
+                        minDim * 0.72f,
+                        Color.argb(glowAlpha, 124, 108, 246),
+                        Color.TRANSPARENT,
+                        Shader.TileMode.CLAMP,
+                    )
+                }
+                canvas.save()
+                canvas.clipPath(clipPath)
+                canvas.drawRect(cardRect, glowPaint)
+                canvas.restore()
+            }
+
+            val sheenAlpha = ((if (bgLuminance > 0.36) 24f else 18f) * opacity).roundToInt().coerceIn(0, 32)
+            if (sheenAlpha > 0) {
+                val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.FILL
+                    shader = LinearGradient(
+                        0f,
+                        0f,
+                        w.toFloat(),
+                        h * 0.7f,
+                        Color.argb(sheenAlpha, 255, 255, 255),
+                        Color.TRANSPARENT,
+                        Shader.TileMode.CLAMP,
+                    )
+                }
+                canvas.drawRoundRect(cardRect, cornerRadius, cornerRadius, sheenPaint)
+            }
+
+            val borderBase = if (bgLuminance > 0.36) Color.BLACK else Color.WHITE
+            val borderAlpha = ((if (bgLuminance > 0.36) 28f else 38f) * max(0.3f, opacity))
+                .roundToInt()
+                .coerceIn(0, 64)
+            val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = max(1f, 1f * dp)
+                color = withAlpha(borderBase, borderAlpha)
+            }
+            val bInset = borderPaint.strokeWidth / 2f
+            canvas.drawRoundRect(
+                RectF(bInset, bInset, w - bInset, h - bInset),
+                cornerRadius,
+                cornerRadius,
+                borderPaint,
+            )
         }
 
-        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = max(1f, 1f * dp)
-            color = borderColor
-        }
-        val bInset = borderPaint.strokeWidth / 2f
-        canvas.drawRoundRect(
-            RectF(bInset, bInset, w - bInset, h - bInset),
-            cornerRadius,
-            cornerRadius,
-            borderPaint,
-        )
-
-        val effectiveGroupBy = prefs.widgetDonutGroupBy
+        val effectiveGroupBy = widgetStyle.groupBy
         val slices = resolveSlicesForGroupBy(dayStats, effectiveGroupBy)
         val tagText = when (effectiveGroupBy) {
             GroupBy.CATEGORY -> if (isRu) "Категории" else "Categories"
@@ -378,6 +422,7 @@ object DonutBitmapRenderer {
                 color = secondaryInk
                 textSize = 10f * s
                 typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                if (addTextShadow) setShadowLayer(3f * s, 0f, 1f * s, shadowColor)
             }
             val tagWidth = tagPaint.measureText(tagText)
             val tagPadH = 7f * s
@@ -415,7 +460,7 @@ object DonutBitmapRenderer {
                 cy = cy,
                 outerDiameter = outerDiameter,
                 slices = slices,
-                isDark = isDark,
+                isDark = useLightInk,
                 trackColor = trackColor,
                 innerRimColor = innerRimColor,
                 primaryInk = primaryInk,
@@ -423,6 +468,8 @@ object DonutBitmapRenderer {
                 totalText = totalText,
                 captionText = todayText,
                 scale = s,
+                addTextShadow = addTextShadow,
+                shadowColor = shadowColor,
             )
         } else {
             // Wide layout: Left Donut + Right Legend (4-6 slices)
@@ -437,7 +484,7 @@ object DonutBitmapRenderer {
                 cy = cy,
                 outerDiameter = donutRegionSize * 0.94f,
                 slices = slices,
-                isDark = isDark,
+                isDark = useLightInk,
                 trackColor = trackColor,
                 innerRimColor = innerRimColor,
                 primaryInk = primaryInk,
@@ -445,6 +492,8 @@ object DonutBitmapRenderer {
                 totalText = totalText,
                 captionText = todayText,
                 scale = s,
+                addTextShadow = addTextShadow,
+                shadowColor = shadowColor,
             )
 
             // Right legend column
@@ -456,6 +505,7 @@ object DonutBitmapRenderer {
                 color = secondaryInk
                 textSize = 10.5f * s
                 typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                if (addTextShadow) setShadowLayer(3f * s, 0f, 1f * s, shadowColor)
             }
             val headerFm = headerPaint.fontMetrics
             val headerBaseline = padY - headerFm.ascent
@@ -470,7 +520,7 @@ object DonutBitmapRenderer {
 
             val dividerY = headerBaseline + headerFm.descent + 5f * s
             val dividerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = if (isDark) Color.argb(26, 255, 255, 255) else Color.argb(24, 17, 19, 26)
+                color = if (useLightInk) Color.argb(30, 255, 255, 255) else Color.argb(26, 17, 19, 26)
                 strokeWidth = max(1f, 0.8f * dp)
             }
             canvas.drawLine(legendLeft, dividerY, legendRight, dividerY, dividerPaint)
@@ -482,6 +532,7 @@ object DonutBitmapRenderer {
                 val emptyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = secondaryInk
                     textSize = 11.5f * s
+                    if (addTextShadow) setShadowLayer(3f * s, 0f, 1f * s, shadowColor)
                 }
                 val emptyText = if (isRu) "Пока нет данных" else "No activity yet"
                 val fm = emptyPaint.fontMetrics
@@ -496,6 +547,7 @@ object DonutBitmapRenderer {
                     color = primaryInk
                     textSize = min(11.2f * s, rowHeight * 0.52f)
                     typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+                    if (addTextShadow) setShadowLayer(3f * s, 0f, 1f * s, shadowColor)
                 }
                 val metricPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = secondaryInk
@@ -503,6 +555,7 @@ object DonutBitmapRenderer {
                     typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
                     fontFeatureSettings = "tnum"
                     textAlign = Paint.Align.RIGHT
+                    if (addTextShadow) setShadowLayer(3f * s, 0f, 1f * s, shadowColor)
                 }
                 val dotRadius = min(4f * s, rowHeight * 0.24f)
                 val showPctAndDuration = legendWidth >= 145f * s
@@ -510,7 +563,7 @@ object DonutBitmapRenderer {
                 visibleSlices.forEachIndexed { idx, slice ->
                     val rowCy = rowsTop + rowHeight * (idx + 0.5f)
                     val dotColor = Top3WidgetPrefs.parseColorSafe(
-                        if (isDark) slice.colorDark else slice.colorLight,
+                        if (useLightInk) slice.colorDark else slice.colorLight,
                         Color.parseColor(DEFAULT_ACCENT_HEX),
                     )
                     val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -569,6 +622,8 @@ object DonutBitmapRenderer {
         totalText: String,
         captionText: String,
         scale: Float,
+        addTextShadow: Boolean = false,
+        shadowColor: Int = Color.TRANSPARENT,
     ) {
         val strokeWidth = (outerDiameter * 0.155f).coerceAtLeast(8f)
         val radius = (outerDiameter - strokeWidth) * 0.5f
@@ -638,6 +693,7 @@ object DonutBitmapRenderer {
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
             fontFeatureSettings = "tnum"
             textAlign = Paint.Align.CENTER
+            if (addTextShadow) setShadowLayer(4f * scale, 0f, 1.5f * scale, shadowColor)
         }
         fitTextSize(totalPaint, totalText, maxInnerWidth, minSizePx = 10f * scale)
 
@@ -646,6 +702,7 @@ object DonutBitmapRenderer {
             textSize = min(10f * scale, innerHoleRadius * 0.28f)
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
             textAlign = Paint.Align.CENTER
+            if (addTextShadow) setShadowLayer(3f * scale, 0f, 1f * scale, shadowColor)
         }
         fitTextSize(captionPaint, captionText, maxInnerWidth, minSizePx = 8f * scale)
 
@@ -822,10 +879,12 @@ fun renderDonutWidgetBitmap(
     heightPx: Int,
     dayStats: DayStats,
     prefs: UiPreferencesModel,
+    widgetStyle: DonutWidgetStyle = DonutWidgetStyle(),
 ): Bitmap = DonutBitmapRenderer.renderDonutWidgetBitmap(
     context = context,
     widthPx = widthPx,
     heightPx = heightPx,
     dayStats = dayStats,
     prefs = prefs,
+    widgetStyle = widgetStyle,
 )

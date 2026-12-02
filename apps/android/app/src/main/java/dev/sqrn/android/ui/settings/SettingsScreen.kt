@@ -3,12 +3,12 @@ package dev.sqrn.android.ui.settings
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.provider.Settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,16 +31,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Laptop
 import androidx.compose.material.icons.rounded.LightMode
-import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PauseCircleOutline
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
@@ -51,7 +50,6 @@ import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
-import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -108,13 +106,11 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.sqrn.android.collector.SqrnAccessibilityService
-import dev.sqrn.android.collector.SqrnFocusTileService
 import dev.sqrn.android.collector.UsageCollector
 import dev.sqrn.android.data.model.AppOverrideModel
 import dev.sqrn.android.data.model.CategoryModel
 import dev.sqrn.android.data.model.DailyScheduleWindow
 import dev.sqrn.android.data.model.DeviceInfo
-import dev.sqrn.android.data.model.GroupBy
 import dev.sqrn.android.data.model.Language
 import dev.sqrn.android.data.model.Platform
 import dev.sqrn.android.data.model.PrivacyAction
@@ -322,35 +318,45 @@ fun SettingsScreen(
                     SettingsSection.GENERAL to t("General", "Общие"),
                     SettingsSection.CATEGORIES to t("Categories", "Категории"),
                     SettingsSection.PRIVACY to t("Privacy", "Приватность"),
-                    SettingsSection.SYNC to t("Sync", "Синхр."),
+                    SettingsSection.SYNC to t("Sync", "Синхронизация"),
                 )
-                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                    sections.forEachIndexed { idx, (section, label) ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    sections.forEach { (section, label) ->
                         val selected = activeSection == section
-                        SegmentedButton(
-                            selected = selected,
+                        Surface(
                             onClick = { activeSection = section },
-                            shape = SegmentedButtonDefaults.itemShape(index = idx, count = sections.size),
-                            icon = {},
-                            colors = SegmentedButtonDefaults.colors(
-                                activeContainerColor = colors.brand.copy(alpha = if (colors.isDark) 0.22f else 0.14f),
-                                activeContentColor = colors.brand,
-                                activeBorderColor = colors.brand.copy(alpha = 0.6f),
-                                inactiveContainerColor = colors.surface2,
-                                inactiveContentColor = colors.ink2,
-                                inactiveBorderColor = colors.line,
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (selected) {
+                                colors.brand.copy(alpha = if (colors.isDark) 0.22f else 0.14f)
+                            } else {
+                                colors.surface2
+                            },
+                            border = BorderStroke(
+                                width = if (selected) 1.5.dp else 1.dp,
+                                color = if (selected) colors.brand.copy(alpha = 0.65f) else colors.line,
                             ),
-                            label = {
+                            modifier = Modifier.heightIn(min = 44.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
                                 Text(
                                     text = label,
-                                    style = MaterialTheme.typography.labelMedium,
+                                    style = MaterialTheme.typography.labelLarge,
                                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (selected) colors.brand else colors.ink2,
                                     maxLines = 1,
                                     softWrap = false,
-                                    overflow = TextOverflow.Ellipsis,
                                 )
-                            },
-                        )
+                            }
+                        }
                     }
                 }
             }
@@ -537,87 +543,6 @@ fun SettingsScreen(
                                                 colors = sqrnSwitchColors(),
                                             )
                                         }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    item(key = "sec_widgets") {
-                        SettingsCard(title = t("Donut & Android Chart Widget", "Кольцевая диаграмма и виджет")) {
-                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Text(
-                                    text = t(
-                                        "Choose how the Android Donut Chart widget groups today's activity:",
-                                        "Группировка активности в виджете кольцевой диаграммы Android:",
-                                    ),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colors.ink2,
-                                )
-
-                                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                                    val modes = listOf(
-                                        GroupBy.CATEGORY to t("By Categories", "По категориям"),
-                                        GroupBy.APP to t("By Apps", "По приложениям"),
-                                    )
-                                    modes.forEachIndexed { idx, (groupBy, label) ->
-                                        val selected = prefs.widgetDonutGroupBy == groupBy
-                                        SegmentedButton(
-                                            selected = selected,
-                                            onClick = {
-                                                scope.launch {
-                                                    repo.updatePreferences { it.copy(widgetDonutGroupBy = groupBy) }
-                                                }
-                                            },
-                                            shape = SegmentedButtonDefaults.itemShape(idx, modes.size),
-                                            icon = {},
-                                            colors = SegmentedButtonDefaults.colors(
-                                                activeContainerColor = colors.brand.copy(alpha = if (colors.isDark) 0.22f else 0.14f),
-                                                activeContentColor = colors.brand,
-                                                activeBorderColor = colors.brand.copy(alpha = 0.6f),
-                                                inactiveContainerColor = colors.surface2,
-                                                inactiveContentColor = colors.ink2,
-                                                inactiveBorderColor = colors.line,
-                                            ),
-                                            label = {
-                                                Text(
-                                                    text = label,
-                                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                                    maxLines = 1,
-                                                )
-                                            },
-                                        )
-                                    }
-                                }
-
-                                Surface(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = colors.surface2,
-                                    border = BorderStroke(1.dp, colors.line),
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(12.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                        verticalAlignment = Alignment.Top,
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Info,
-                                            contentDescription = null,
-                                            tint = colors.brand,
-                                            modifier = Modifier
-                                                .padding(top = 1.dp)
-                                                .size(18.dp),
-                                        )
-                                        Text(
-                                            text = t(
-                                                "2×2 Top-3 widget transparency and background color live in Android's native Widget Menu (long-press the widget → Settings).",
-                                                "Прозрачность и цвет фона виджета 2×2 «Топ-3» настраиваются в системном меню виджета Android (долгое нажатие → Настройки).",
-                                            ),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = colors.ink2,
-                                            lineHeight = 18.sp,
-                                        )
                                     }
                                 }
                             }
@@ -1397,67 +1322,6 @@ fun SettingsScreen(
                         }
                     }
 
-                    item(key = "qs_tile_card") {
-                        SettingsCard(title = t("Quick Settings Tile", "Плитка в шторке Android")) {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text(
-                                    text = t(
-                                        "Start or stop Focus sessions directly from your notification shade.",
-                                        "Запускайте и останавливайте фокус-сессии прямо из шторки уведомлений.",
-                                    ),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colors.ink2,
-                                )
-                                FilledTonalButton(
-                                    onClick = {
-                                        SqrnFocusTileService.requestAddTileToShade(context) { added ->
-                                            scope.launch {
-                                                val msg = when {
-                                                    added -> t(
-                                                        "SQRN Focus tile is ready in Quick Settings",
-                                                        "Плитка SQRN Фокус добавлена в шторку",
-                                                    )
-                                                    Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU -> t(
-                                                        "Edit Quick Settings shade to add SQRN Focus",
-                                                        "Добавьте плитку SQRN Фокус через редактирование шторки",
-                                                    )
-                                                    else -> t(
-                                                        "Tile request dismissed — add anytime from Quick Settings edit",
-                                                        "Запрос отклонён — плитку можно добавить вручную в шторке",
-                                                    )
-                                                }
-                                                snackbarHostState.showSnackbar(msg, duration = SnackbarDuration.Short)
-                                            }
-                                        }
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 48.dp),
-                                    shape = RoundedCornerShape(14.dp),
-                                    colors = ButtonDefaults.filledTonalButtonColors(
-                                        containerColor = colors.surface2,
-                                        contentColor = colors.ink,
-                                    ),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Widgets,
-                                        contentDescription = null,
-                                        tint = colors.brand,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        text = t(
-                                            "Add SQRN Focus to notification shade",
-                                            "Добавить SQRN Фокус в шторку",
-                                        ),
-                                        fontWeight = FontWeight.Medium,
-                                    )
-                                }
-                            }
-                        }
-                    }
-
                     item(key = "permissions_card") {
                         SettingsCard(title = t("Android Permissions", "Разрешения Android")) {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1679,7 +1543,7 @@ private fun PermissionStatusRow(
             )
         }
         Icon(
-            imageVector = Icons.Rounded.OpenInNew,
+            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
             contentDescription = if (isRu) "Открыть настройки" else "Open settings",
             tint = colors.brand,
             modifier = Modifier.size(20.dp),
